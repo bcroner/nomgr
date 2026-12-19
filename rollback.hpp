@@ -54,7 +54,6 @@ struct RollbackOutcome {
 // Ratify a new amendment.
 Outcome ratify(const std::string& title,
                const Ballot& b,
-               const Weighting& w,
                const Threshold& to_ratify,
                std::vector<Amendment>& amendments,
                i64 now,
@@ -63,7 +62,6 @@ Outcome ratify(const std::string& title,
 // Roll one back. The record is kept with rolled_back_at set, never deleted --
 // what was in force and when has to remain answerable afterwards.
 RollbackOutcome roll_back(const RollbackProposal& p,
-                          const Weighting& w,
                           const Threshold& to_roll_back,
                           std::vector<Amendment>& amendments,
                           i64 now);

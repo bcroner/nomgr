@@ -490,55 +490,41 @@ written. Left alone rather than guessed at.
 
 ---
 
-# Article V and the legal system
+# Government: direct democracy, one person one vote
 
-Every vote structure in `NOMGR.hpp` carries two totals:
+NOMGR has **no elections of people, no representatives and no appointed
+officials**. No type in the codebase holds an office. The legislative,
+executive and judicial branches are each the whole people voting directly, and
+every human person gets exactly one vote on every question, irrespective of
+wealth or currency.
 
-```
-votes_for / votes_against                 heads
-gold_milligram_value_for / _against       money
-```
+This replaces the earlier design, in which every ballot carried two totals --
+heads and gold milligrams -- blended by a configurable dial, plus a separate
+producer chamber weighted by committed vouchers. All of that is gone: the
+`Weighting` dial, the gold and voucher fields on every vote structure in
+`NOMGR.hpp`, and `producer_vote.*`. A ballot is now a count of people for and
+people against, and nothing reads a balance, a holding or a vault when
+deciding anything.
 
-which is the configurable balance of money and the will of the masses.
+## Who votes
 
-## The two totals cannot simply be added
+Only natural persons. `Participant` carries a `natural_person` flag:
+`create_person()` sets it, `create_participant()` (corporations, trusts,
+estates, LLCs, the state) does not. Without this, anyone could multiply their
+vote by registering more entities. `electorate_from_market()` builds the roll
+from the market's participants, enrolling exactly the people.
 
-Gold is counted in milligrams. One participant holding a kilogram contributes
-1,000,000 while a voter contributes 1, so any weighted sum of the **raw**
-totals is pure plutocracy whatever weights are chosen -- the headcount term
-vanishes into the rounding.
+## Exactly one vote
 
-Each side is therefore reduced to a share of its own kind first, and only then
-blended. Measured on the same ballot -- 100 voters holding 1 g in favour, 5
-holding 9 kg against:
-
-| blending | the people's share of the say |
-|---|---|
-| raw totals, 50/50 weights | **0.0122 %** |
-| normalised shares, 50/50 weights | **47.6 %** |
-
-Same weights, same votes, four thousandfold difference. It comes entirely from
-where the normalisation happens.
-
-## The dial
-
-```
-    head weight | gold weight | share for | passes at 50%?
-         0.0    |     1.0     |   0.000   | no
-         0.2    |     0.8     |   0.191   | no
-         0.4    |     0.6     |   0.381   | no
-         0.5    |     0.5     |   0.476   | no
-         0.6    |     0.4     |   0.571   | yes
-         0.8    |     0.2     |   0.762   | yes
-         1.0    |     0.0     |   0.952   | yes
-```
-
-`head_weight = 1` is one person one vote. `gold_weight = 1` is one milligram
-one vote. The outcome flips between them, which is the dial doing its job.
+`BallotBox` takes votes by person id and refuses anyone not on the roll and
+any second ballot from someone who has already voted, including an attempt to
+switch sides. The roll is copied when the box opens, so enrolling people
+part-way through a vote cannot change who was eligible to decide it. The
+ballot records the size of the roll, so turnout is reported.
 
 ## Thresholds
 
-A share of the blended score, not of the headcount:
+Shares of the people who voted:
 
 - `0.50` simple majority
 - `0.667` two thirds, as Article V requires to propose
@@ -547,60 +533,50 @@ A share of the blended score, not of the headcount:
 A quorum can be set separately, in heads, so a vote nobody attended passes
 nothing.
 
-## Bills and law
+## Legislative: bills and law
 
-`enact` applies a bill to a body of law only if it passes. A repeal sets
-`valid_end` rather than deleting the record, so the history of what was in
-force and when survives -- which matters if a law is ever litigated after
-repeal. Repealing something already repealed does nothing.
+`enact` applies a bill to the body of law only if the people pass it. A repeal
+sets `valid_end` rather than deleting the record, so what was in force and when
+survives. `LawRecord::in_force_at(t)` answers that question for any moment.
 
-## Conventions
+## Article V
 
-`hold_convention` is two-stage, mirroring Article V: the convention must clear
-its own threshold before any option counts. Options are still tallied when the
-convention fails, so the record shows what would have happened, but nothing
-ratifies. Where several options clear the ratification bar, the one with the
-highest blended score wins.
+`hold_convention` is two-stage: the call must clear its bar before any option
+counts. The convention is itself a popular vote, not a body of delegates.
+Options are still tallied when the call fails, so the record shows what would
+have happened, but nothing ratifies.
 
-25 tests in `vote_test.cpp`.
+## Executive
 
-## Left undone
+`execute()` in `executive.hpp`. There is no president, governor or cabinet;
+every executive act is a proposal put to the people:
 
-`Legislative_Session`, `Rollback_Article_V_Convention` and the voucher-weighted
-fields (`vouchers_for`, `for_voucher_counts`) are still unused. The voucher
-fields suggest a third weighting dimension alongside heads and gold; that needs
-a decision about what a voucher is worth in a vote before it can be written.
+- **Enforce** a law -- refused if that law is not in force
+- **Disburse** gold from the government fund -- refused if the fund cannot
+  cover it, so no vote can overdraw it
+- **Directive** -- any other instruction, recorded
 
----
+Acts that are carried out go on a permanent record with the tally that
+authorised them.
 
-# Producer-backed votes and the government fund
+## Judicial
 
-A vote has two constituencies: everyone who turns up, and producers who back
-their vote by **committing vouchers**. Both must clear their own bar -- one
-chamber cannot carry a measure over the other's objection.
+`adjudicate()` in `judicial.hpp`. There are no judges or selected juries; a
+case asks the whole people "did this participant violate law N by the act at
+time T?". What the code still enforces is about the law, not about who
+decides:
 
-Committing is not a signal. If the measure passes the vouchers are collected
-into a government fund, from **both** sides, since everyone who staked
-resources on the question staked them. Backing a vote with resources costs you
-exactly when you win, which is what stops resource voting from being free.
+- the law must exist and must have been **in force when the act happened** --
+  no liability under a law passed afterwards
+- civil and penal cases take **separate bars** (e.g. majority and two thirds),
+  both parameters the people set
+- a case is **decided once**: after a verdict, the same case id cannot be put
+  to another vote, so an acquittal cannot be re-run until it comes out the
+  other way. A case with no valid vote (nobody voted, quorum missed) reaches no
+  verdict and can be put again.
 
-How much committed value counts inside the producer chamber is set by the
-democratic side -- the people choose how much weight production carries:
-
-```
-    committed-value share | producer chamber
-             0.0          |  carries      one producer one vote
-             0.3          |  carries
-             0.4          |  refuses      <-- flips here
-             1.0          |  refuses      decided purely by value staked
-```
-
-(four small producers in favour, one large holder against)
-
-Nothing is collected on a failed vote. `preview_producer_vote` gives the same
-answer without touching the fund.
-
-20 tests in `producer_vote_test.cpp`.
+Everyone on the roll votes in every case, the parties included -- there is no
+recusal, since that would mean some people losing their vote.
 
 # Legislative sessions
 
@@ -657,8 +633,10 @@ in force and when stays answerable afterwards.
 | `structural_check` | 13 |
 | `triggerable` | 8 |
 | `market` | 26 |
-| `vote` | 25 |
-| `producer_vote` | 20 |
+| `vote` | 34 |
 | `session` | 28 |
 | `rollback` | 18 |
-| **total** | **172** |
+| `executive` | 11 |
+| `judicial` | 11 |
+| `electorate` | 6 |
+| **total** | **187** |

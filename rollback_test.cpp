@@ -13,8 +13,6 @@ static Ballot at(double share_for, i64 population = 1000) {
     Ballot b;
     b.heads_for = (i64)(population * share_for);
     b.heads_against = population - b.heads_for;
-    b.gold_for = b.heads_for * 100;
-    b.gold_against = b.heads_against * 100;
     return b;
 }
 
@@ -22,7 +20,6 @@ int main() {
     std::printf("\nAMENDMENT ROLLBACK\n");
     std::printf("--------------------------------------------------------------\n");
 
-    const Weighting w = Weighting::even();
     const Threshold ratify_bar{0.75, 0};      // three quarters, as Article V asks
 
     // --- the entrenchment trap, stated as numbers ------------------------
@@ -52,7 +49,7 @@ int main() {
         i64 next = 1;
 
         Outcome o = ratify("Decisions shall maximise shareholder value",
-                           at(0.80), w, ratify_bar, amendments, 1000, next);
+                           at(0.80), ratify_bar, amendments, 1000, next);
         check("an 80% amendment ratifies", o.passed && amendments.size() == 1);
         check("it is in force", amendments[0].in_force());
 
@@ -64,13 +61,13 @@ int main() {
         p.ballot = at(0.70);
 
         std::vector<Amendment> symmetric = amendments;
-        RollbackOutcome sym = roll_back(p, w, Threshold{0.75, 0}, symmetric, 5000);
+        RollbackOutcome sym = roll_back(p, Threshold{0.75, 0}, symmetric, 5000);
         check("70% against is NOT enough under a symmetric bar", !sym.rolled_back);
         check("the amendment survives on a 30% minority",
               symmetric[0].in_force());
 
         // Under the asymmetric bar the same 70% carries it.
-        RollbackOutcome asym = roll_back(p, w, Threshold{0.5, 0}, amendments, 5000);
+        RollbackOutcome asym = roll_back(p, Threshold{0.5, 0}, amendments, 5000);
         check("the same 70% rolls it back under an asymmetric bar",
               asym.rolled_back);
         check("the amendment is out of force", !amendments[0].in_force());
@@ -84,29 +81,29 @@ int main() {
     {
         std::vector<Amendment> amendments;
         i64 next = 1;
-        ratify("Something", at(0.90), w, ratify_bar, amendments, 100, next);
+        ratify("Something", at(0.90), ratify_bar, amendments, 100, next);
 
         RollbackProposal weak;
         weak.target_amendment_id = 1;
         weak.ballot = at(0.30);
         check("a rollback nobody wants does not carry",
-              !roll_back(weak, w, Threshold{0.5, 0}, amendments, 200).rolled_back);
+              !roll_back(weak, Threshold{0.5, 0}, amendments, 200).rolled_back);
         check("the amendment is untouched", amendments[0].in_force());
 
         RollbackProposal strong;
         strong.target_amendment_id = 1;
         strong.ballot = at(0.80);
         check("a supported rollback carries",
-              roll_back(strong, w, Threshold{0.5, 0}, amendments, 300).rolled_back);
+              roll_back(strong, Threshold{0.5, 0}, amendments, 300).rolled_back);
 
-        RollbackOutcome again = roll_back(strong, w, Threshold{0.5, 0}, amendments, 400);
+        RollbackOutcome again = roll_back(strong, Threshold{0.5, 0}, amendments, 400);
         check("rolling back twice does nothing", !again.rolled_back);
         check("and says why", again.note.find("already") != std::string::npos);
 
         RollbackProposal missing;
         missing.target_amendment_id = 999;
         missing.ballot = at(0.90);
-        RollbackOutcome m = roll_back(missing, w, Threshold{0.5, 0}, amendments, 500);
+        RollbackOutcome m = roll_back(missing, Threshold{0.5, 0}, amendments, 500);
         check("rolling back an amendment that does not exist does nothing",
               !m.rolled_back && m.note.find("no such") != std::string::npos);
     }
@@ -115,7 +112,7 @@ int main() {
     {
         std::vector<Amendment> amendments;
         i64 next = 1;
-        Outcome o = ratify("Not wanted", at(0.60), w, ratify_bar, amendments, 100, next);
+        Outcome o = ratify("Not wanted", at(0.60), ratify_bar, amendments, 100, next);
         check("60% does not reach three quarters", !o.passed);
         check("and no amendment is recorded", amendments.empty());
     }

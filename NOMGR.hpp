@@ -247,6 +247,21 @@ typedef struct Barter_System_tag {
 
 } Barter_System;
 
+// --- government -----------------------------------------------------------
+//
+// NOMGR has no elections of people, no representatives and no appointed
+// officials. The legislative, executive and judicial branches are each the
+// whole people voting directly, one natural person one vote, irrespective of
+// wealth. The vote structures below therefore record only WHO voted each way
+// (participant ids of natural persons) -- no gold, no vouchers. The tallying
+// and the rules for each branch live in:
+//
+//   vote.hpp       the roll, one-vote ballot boxes, laws, Article V
+//   session.hpp    legislative sessions
+//   rollback.hpp   amendment rollback
+//   executive.hpp  executive acts and the government fund
+//   judicial.hpp   cases and judgments
+
 typedef struct Article_V_Option_tag {
 
 	char* source;
@@ -255,12 +270,6 @@ typedef struct Article_V_Option_tag {
 	char* media_url;
 	__int64* votes_for;
 	__int64* votes_against;
-	__int64* vouchers_for;
-	__int64* for_voucher_counts;
-	__int64* vouchers_against;
-	__int64* against_voucher_counts;
-	__int64 gold_milligram_value_for;
-	__int64 gold_milligram_value_against;
 
 	__int64 source_vtop;
 	__int64 source_vcap;
@@ -274,14 +283,6 @@ typedef struct Article_V_Option_tag {
 	__int64 votes_for_vcap;
 	__int64 votes_against_vtop;
 	__int64 votes_against_vcap;
-	__int64 vouchers_for_vtop;
-	__int64 vouchers_for_vcap;
-	__int64 for_voucher_counts_vtop;
-	__int64 for_voucher_counts_vcap;
-	__int64 vouchers_against_vtop;
-	__int64 vouchers_against_vcap;
-	__int64 against_voucher_counts_vtop;
-	__int64 against_voucher_counts_vcap;
 
 } Article_V_Option ;
 
@@ -291,12 +292,6 @@ typedef struct Article_V_Convention_tag {
 	__int64 interval;
 	__int64* votes_for;
 	__int64* votes_against;
-	__int64* vouchers_for;
-	__int64* for_voucher_counts;
-	__int64* vouchers_against;
-	__int64* against_voucher_counts;
-	__int64 gold_milligram_value_for;
-	__int64 gold_milligram_value_against;
 
 	__int64 options_vtop;
 	__int64 options_vcap;
@@ -304,14 +299,6 @@ typedef struct Article_V_Convention_tag {
 	__int64 votes_for_vcap;
 	__int64 votes_against_vtop;
 	__int64 votes_against_vcap;
-	__int64 vouchers_for_vtop;
-	__int64 vouchers_for_vcap;
-	__int64 for_voucher_counts_vtop;
-	__int64 for_voucher_counts_vcap;
-	__int64 vouchers_against_vtop;
-	__int64 vouchers_against_vcap;
-	__int64 against_voucher_counts_vtop;
-	__int64 against_voucher_counts_vcap;
 
 } Article_V_Convention;
 
@@ -324,12 +311,6 @@ typedef struct Rollback_Article_V_Convention_tag {
 	__int64 interval;
 	__int64* votes_for;
 	__int64* votes_against;
-	__int64* vouchers_for;
-	__int64* for_voucher_counts;
-	__int64* vouchers_against;
-	__int64* aagainst_voucher_counts;
-	__int64 gold_milligram_value_for;
-	__int64 gold_milligram_value_against;
 
 	__int64 source_vtop;
 	__int64 source_vcap;
@@ -343,14 +324,6 @@ typedef struct Rollback_Article_V_Convention_tag {
 	__int64 votes_for_vcap;
 	__int64 votes_against_vtop;
 	__int64 votes_against_vcap;
-	__int64 vouchers_for_vtop;
-	__int64 vouchers_for_vcap;
-	__int64 for_voucher_counts_vtop;
-	__int64 for_voucher_counts_vcap;
-	__int64 vouchers_against_vtop;
-	__int64 vouchers_against_vcap;
-	__int64 aagainst_voucher_counts_vtop;
-	__int64 aagainst_voucher_counts_vcap;
 
 } Rollback_Article_V_Convention;
 
@@ -369,12 +342,6 @@ typedef struct Bill_tag {
 	__int64 interval;
 	__int64* votes_for;
 	__int64* votes_against;
-	__int64* vouchers_for;
-	__int64* for_voucher_counts;
-	__int64* vouchers_against;
-	__int64* against_voucher_counts;
-	__int64 gold_milligram_value_for;
-	__int64 gold_milligram_value_against;
 
 	__int64 title_vtop;
 	__int64 title_vcap;
@@ -386,14 +353,6 @@ typedef struct Bill_tag {
 	__int64 votes_for_vcap;
 	__int64 votes_against_vtop;
 	__int64 votes_against_vcap;
-	__int64 vouchers_for_vtop;
-	__int64 vouchers_for_vcap;
-	__int64 for_voucher_counts_vtop;
-	__int64 for_voucher_counts_vcap;
-	__int64 vouchers_against_vtop;
-	__int64 vouchers_against_vcap;
-	__int64 against_voucher_counts_vtop;
-	__int64 against_voucher_counts_vcap;
 
 } Bill ;
 
@@ -474,6 +433,13 @@ typedef struct Vault_tag {
 typedef struct Participant_tag {
 
 	__int64 id;
+
+	// True only for a human person. Corporations, trusts, estates,
+	// partnerships, LLCs and the state are participants but not people: they
+	// trade, but they never vote. Every natural person gets exactly one vote on
+	// every question -- laws, executive acts and court cases alike -- however
+	// much or little they hold.
+	bool natural_person;
 
 	__int64* require;
 	__int64* bans;
@@ -601,7 +567,8 @@ void submit_gold_deposit_id(ID_Pool* id_pool, __int64 id);
 __int64 retrieve_participant_id(ID_Pool* id_pool);
 void submit_participant_id(ID_Pool* id_pool, __int64 id);
 Offer** create_offers();
-Participant* create_participant(Market* market);
+Participant* create_participant(Market* market);   // a non-person entity: never votes
+Participant* create_person(Market* market);        // a natural person: one vote
 Account* create_account(Market* market, __int64 gold_milligram_balance, __int64* holdings, __int64* voucher_counts, __int64 vouchers_vtop, __int64 vouchers_vcap, __int64 voucher_counts_vtop, __int64 voucher_counts_vcap);
 Bank* create_bank(Market* market, __int64* accounts, __int64* account_holders, __int64 accounts_vtop, __int64 accounts_vcap, __int64 account_holders_vtop, __int64 account_holders_vcap);
 Barter_System* create_barter_system();

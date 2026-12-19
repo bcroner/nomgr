@@ -1,37 +1,35 @@
-// vote.hpp -- tallying for bills, Article V conventions and rollbacks.
+// vote.hpp -- one person, one vote, for every decision the government makes.
 //
-// Every vote structure in NOMGR.hpp carries two independent totals:
+// There are no elections of people in NOMGR, no representatives, and no
+// appointed officials. No type in this codebase holds an office. Every law,
+// every executive action and every court judgment is a question put directly
+// to the people, and each human person answers it with exactly one vote.
 //
-//     votes_for / votes_against                  heads
-//     gold_milligram_value_for / _against        money
+// What a vote is worth does not depend on wealth. Nothing here reads a gold
+// balance, a voucher holding or an account: a ballot is a count of people for
+// and people against, and nothing else.
 //
-// which is the configurable balance of money and the will of the masses.
+// WHO VOTES
 //
-// HOW THE BLEND HAS TO WORK
+// Only natural persons. Corporations, trusts, estates, partnerships, LLCs and
+// the state are participants in the market but are not people, so they do not
+// vote -- otherwise anyone could buy more votes by registering more entities.
+// The Electorate is the roll of natural persons.
 //
-// The two totals cannot simply be added together. Gold is counted in
-// milligrams, so a single participant holding a kilogram contributes
-// 1,000,000 while a voter contributes 1. Any weighted sum of the RAW totals
-// is pure plutocracy no matter what weights are chosen -- the headcount term
-// is lost in the rounding.
+// EXACTLY ONE VOTE
 //
-// So each side is first reduced to a share of its own kind:
-//
-//     head_share_for = heads_for / (heads_for + heads_against)
-//     gold_share_for = gold_for  / (gold_for  + gold_against)
-//
-// and only then blended:
-//
-//     score_for = head_weight * head_share_for + gold_weight * gold_share_for
-//
-// Now the dial means what it says. head_weight = 1 is one person one vote;
-// gold_weight = 1 is one milligram one vote; anything between is a genuine
-// mixture rather than a rounding error.
+// A BallotBox takes votes by person id and refuses:
+//   * anyone not on the roll (including every non-person participant)
+//   * a second vote from someone who has already voted on this question
+// The roll is frozen when the box opens, so enrolling more people part-way
+// through a vote cannot change who was eligible to decide it.
 
 #ifndef NOMGR_VOTE_HPP
 #define NOMGR_VOTE_HPP
 
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,37 +37,68 @@ namespace nomgr {
 
 using i64 = std::int64_t;
 
-// Where the balance sits. The two weights are normalised, so {1,1} and
-// {50,50} mean the same thing.
-struct Weighting {
-    double head_weight = 0.5;
-    double gold_weight = 0.5;
+// --- the roll ------------------------------------------------------------
 
-    static Weighting one_person_one_vote() { return {1.0, 0.0}; }
-    static Weighting one_milligram_one_vote() { return {0.0, 1.0}; }
-    static Weighting even() { return {0.5, 0.5}; }
+class Electorate {
+public:
+    // Add a natural person. Returns false if they were already enrolled.
+    bool enrol(i64 person_id);
+    // Remove someone from the roll (e.g. on death). Returns false if absent.
+    bool remove(i64 person_id);
+
+    bool eligible(i64 person_id) const { return persons_.count(person_id) != 0; }
+    i64 size() const { return static_cast<i64>(persons_.size()); }
+    const std::set<i64>& persons() const { return persons_; }
+
+private:
+    std::set<i64> persons_;
 };
 
-// Raw totals for one question.
+// --- casting -------------------------------------------------------------
+
+enum class Choice : int { For = 0, Against = 1 };
+
+// Raw totals for one question: people for, people against.
 struct Ballot {
     i64 heads_for = 0;
     i64 heads_against = 0;
-    i64 gold_for = 0;          // milligrams behind the "for" side
-    i64 gold_against = 0;
+    i64 eligible = 0;          // size of the roll when the vote opened; 0 if unknown
 };
 
+enum class CastResult : int {
+    Counted = 0,
+    NotEligible = 1,           // not a natural person on the roll
+    AlreadyVoted = 2,          // one vote per person, no second ballot
+};
+
+const char* to_string(CastResult r);
+
+class BallotBox {
+public:
+    explicit BallotBox(const Electorate& roll);
+
+    CastResult cast(i64 person_id, Choice c);
+    bool has_voted(i64 person_id) const { return votes_.count(person_id) != 0; }
+
+    Ballot ballot() const;
+
+private:
+    std::set<i64> roll_;                 // frozen copy of the electorate
+    std::map<i64, Choice> votes_;        // exactly one entry per person
+};
+
+// --- deciding ------------------------------------------------------------
+
 struct Tally {
-    double head_share_for = 0.0;   // 0.5 when nobody voted
-    double gold_share_for = 0.5;
-    double score_for = 0.0;        // the blended share, in [0,1]
+    double share_for = 0.0;    // people for / people who voted; 0.5 when nobody voted
     i64 heads_total = 0;
-    i64 gold_total = 0;
+    double turnout = 0.0;      // heads_total / eligible, when eligible is known
     bool anyone_voted = false;
 };
 
-Tally tally(const Ballot& b, const Weighting& w);
+Tally tally(const Ballot& b);
 
-// Thresholds are shares of the blended score, not of the headcount.
+// Thresholds are shares of the people who voted.
 //   0.50  simple majority
 //   0.667 two thirds, as Article V requires to propose
 //   0.75  three quarters, as Article V requires to ratify
@@ -84,9 +113,9 @@ struct Outcome {
     std::string reason;
 };
 
-Outcome decide(const Ballot& b, const Weighting& w, const Threshold& t);
+Outcome decide(const Ballot& b, const Threshold& t);
 
-// --- what a passing vote does ------------------------------------------
+// --- the legislative branch: the people pass laws directly ---------------
 
 enum class CodeKind : int { Civil = 0, Penal = 1 };
 
@@ -96,6 +125,10 @@ struct LawRecord {
     CodeKind classification = CodeKind::Civil;
     i64 valid_start = 0;
     i64 valid_end = 0;         // 0 means "still in force"
+
+    bool in_force_at(i64 t) const {
+        return valid_start <= t && (valid_end == 0 || t < valid_end);
+    }
 };
 
 struct BillRecord {
@@ -107,11 +140,10 @@ struct BillRecord {
     Ballot ballot;
 };
 
-// Apply a bill to a body of law, if it passes. Returns the outcome; `code` is
-// modified in place only on passage.
+// Apply a bill to a body of law, if the people pass it. Returns the outcome;
+// `code` is modified in place only on passage.
 Outcome enact(const BillRecord& bill, std::vector<LawRecord>& code,
-              const Weighting& w, const Threshold& t,
-              i64 now, i64& next_law_id);
+              const Threshold& t, i64 now, i64& next_law_id);
 
 // --- Article V ----------------------------------------------------------
 
@@ -129,11 +161,11 @@ struct ConventionResult {
     std::vector<Outcome> option_outcomes;
 };
 
-// A convention has to clear its own threshold before any of its options count,
-// mirroring Article V: two thirds to call it, three quarters to ratify.
+// The convention is itself a popular vote, not a gathering of delegates. It
+// has to clear its own threshold before any of its options count: two thirds
+// to call it, three quarters to ratify.
 ConventionResult hold_convention(const Ballot& convention_ballot,
                                  const std::vector<ConventionOption>& options,
-                                 const Weighting& w,
                                  const Threshold& to_call,
                                  const Threshold& to_ratify);
 

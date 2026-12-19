@@ -6,8 +6,8 @@ CORE  = sat2.cpp structural_check.cpp vault_check.cpp triggerable.cpp
 VOTES = vote.cpp
 
 TESTS = sat2_test trade_check_test vault_check_test structural_check_test \
-        triggerable_test market_test vote_test producer_vote_test \
-        session_test rollback_test
+        triggerable_test market_test vote_test session_test rollback_test \
+        executive_test judicial_test electorate_test
 
 .PHONY: all test clean bench
 all: nomgr
@@ -36,7 +36,13 @@ market_test: NOMGR.cpp $(CORE) market_test.cpp
 vote_test: $(VOTES) vote_test.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
-producer_vote_test: $(VOTES) producer_vote.cpp producer_vote_test.cpp
+executive_test: $(VOTES) executive.cpp executive_test.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+judicial_test: $(VOTES) judicial.cpp judicial_test.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+electorate_test: NOMGR.cpp $(CORE) $(VOTES) market_electorate.cpp electorate_test.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 session_test: $(VOTES) session.cpp session_test.cpp

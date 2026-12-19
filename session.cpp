@@ -56,7 +56,6 @@ i64 Calendar::file(const BillRecord& bill, i64 now) {
 
 std::vector<SessionResult> Calendar::close_due(i64 now,
                                                std::vector<LawRecord>& code,
-                                               const Weighting& w,
                                                const Threshold& t,
                                                i64& next_law_id) {
     std::vector<SessionResult> results;
@@ -79,7 +78,7 @@ std::vector<SessionResult> Calendar::close_due(i64 now,
             // already in force when the session opened.
             std::vector<LawRecord> trial = snapshot;
             i64 trial_id = next_law_id;
-            Outcome o = enact(b, trial, w, t, s.closes_at, trial_id);
+            Outcome o = enact(b, trial, t, s.closes_at, trial_id);
 
             if (o.passed) {
                 // Apply for real, to the live body of law.

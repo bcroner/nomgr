@@ -987,6 +987,7 @@ Participant* create_participant(Market* market) {
 	Participant* participant = new Participant();
 
 	participant->id = retrieve_participant_id(market->id_pool);
+	participant->natural_person = false;
 	participant->require = new __int64[16];
 	participant->bans = new __int64[16];
 	participant->require_vtop = -1;
@@ -995,6 +996,13 @@ Participant* create_participant(Market* market) {
 	participant->bans_vcap = 16;
 
 	return participant;
+}
+
+Participant* create_person(Market* market) {
+
+	Participant* person = create_participant(market);
+	person->natural_person = true;
+	return person;
 }
 
 Account* create_account(Market* market, __int64 gold_milligram_balance, __int64* holdings, __int64* voucher_counts, __int64 vouchers_vtop, __int64 vouchers_vcap, __int64 voucher_counts_vtop, __int64 voucher_counts_vcap) {
@@ -1048,7 +1056,7 @@ Market* create_market() {
     market->banks_vtop = -1;
     market->banks_vcap = 16;
 
-	// create the state participant and the state account so people can pay their taxes and successful votes on bills and Article V issues may result in the issuance of new vouchers to the state account.
+	// create the state participant and the state account so people can pay their taxes and successful votes on bills and Article V issues may result in the issuance of new vouchers to the state account. The state is not a person and has no vote.
 
 	Participant* state_participant = create_participant(market);
 	Account* state_account = create_account(market, 0, 0, nullptr, -1, 16, -1, 16);

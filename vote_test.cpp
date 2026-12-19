@@ -11,83 +11,70 @@ static void check(const std::string& l, bool c) {
     else { ++failed; std::printf("  FAIL  %s\n", l.c_str()); }
 }
 
+static Ballot heads(i64 f, i64 a) { Ballot b; b.heads_for = f; b.heads_against = a; return b; }
+
 int main() {
-    std::printf("\nVOTING\n----------------------------------------------------------------\n");
+    std::printf("\nONE PERSON, ONE VOTE\n----------------------------------------------------------------\n");
 
-    // The scenario the whole design turns on: a large poor majority against a
-    // small rich minority.
-    Ballot contested;
-    contested.heads_for = 100;          // 100 ordinary voters in favour
-    contested.heads_against = 5;        // 5 wealthy holders against
-    contested.gold_for = 1000;          // between them the 100 hold 1 gram
-    contested.gold_against = 9000000;   // the 5 hold 9 kilograms
-
+    // The roll.
     {
-        Tally t = tally(contested, Weighting::one_person_one_vote());
-        check("one person one vote: the majority carries it", t.score_for > 0.9);
-    }
-    {
-        Tally t = tally(contested, Weighting::one_milligram_one_vote());
-        check("one milligram one vote: the money carries it", t.score_for < 0.01);
-    }
-    {
-        Tally t = tally(contested, Weighting::even());
-        check("even blend lands between the two", t.score_for > 0.4 && t.score_for < 0.6);
+        Electorate roll;
+        check("a person can be enrolled", roll.enrol(1));
+        check("enrolling the same person twice does nothing", !roll.enrol(1) && roll.size() == 1);
+        roll.enrol(2);
+        check("removal takes someone off the roll", roll.remove(2) && !roll.eligible(2));
     }
 
-    // The dial, printed, so it can be seen moving.
-    std::printf("\n  100 voters holding 1 g in favour, 5 holding 9 kg against:\n");
-    std::printf("    head weight | gold weight | share for | passes at 50%%?\n");
-    for (int i = 0; i <= 10; ++i) {
-        const double hw = i / 10.0;
-        Weighting w{hw, 1.0 - hw};
-        Tally t = tally(contested, w);
-        std::printf("        %4.1f    |    %4.1f     |   %.3f   | %s\n",
-                    hw, 1.0 - hw, t.score_for, t.score_for >= 0.5 ? "yes" : "no");
-    }
-    std::printf("\n");
+    // Exactly one vote each.
     {
-        // Somewhere in the middle the answer flips. That is the dial working.
-        bool low = tally(contested, {0.0, 1.0}).score_for >= 0.5;
-        bool high = tally(contested, {1.0, 0.0}).score_for >= 0.5;
-        check("the outcome flips somewhere along the dial", low != high);
+        Electorate roll;
+        for (i64 id = 1; id <= 5; ++id) roll.enrol(id);
+        BallotBox box(roll);
+
+        check("an enrolled person's vote is counted", box.cast(1, Choice::For) == CastResult::Counted);
+        check("a second vote from the same person is refused",
+              box.cast(1, Choice::For) == CastResult::AlreadyVoted);
+        check("changing sides with a second ballot is refused too",
+              box.cast(1, Choice::Against) == CastResult::AlreadyVoted);
+        check("someone not on the roll cannot vote",
+              box.cast(99, Choice::Against) == CastResult::NotEligible);
+
+        // Enrolling after the box opened does not let them into this vote.
+        roll.enrol(6);
+        check("the roll is frozen when the vote opens",
+              box.cast(6, Choice::For) == CastResult::NotEligible);
+
+        box.cast(2, Choice::Against);
+        box.cast(3, Choice::Against);
+        Ballot b = box.ballot();
+        check("the ballot counts people, once each",
+              b.heads_for == 1 && b.heads_against == 2 && b.eligible == 5);
+        Tally t = tally(b);
+        check("turnout is people voting over people eligible", t.turnout > 0.59 && t.turnout < 0.61);
+        check("the majority of people decides", !decide(b, Threshold{0.5, 0}).passed);
     }
 
-    // Why the shares are normalised first.
+    // Nothing about a ballot can carry wealth. The scenario the old dial was
+    // built around -- 100 ordinary voters for, 5 very wealthy voters against
+    // -- now has exactly one answer.
     {
-        // Blending the RAW totals: gold_for=1000 vs gold_against=9000000 swamps
-        // any headcount, so even a 50/50 weighting is pure plutocracy.
-        const double raw_for = 0.5 * 100.0 + 0.5 * 1000.0;
-        const double raw_against = 0.5 * 5.0 + 0.5 * 9000000.0;
-        const double raw_share = raw_for / (raw_for + raw_against);
-        Tally t = tally(contested, Weighting::even());
-        check("raw-total blending would be plutocracy in disguise", raw_share < 0.001);
-        check("share-normalised blending is genuinely even", t.score_for > 0.4);
-        std::printf("        raw-total blend gives the people %.4f%% of the say;"
-                    " normalised gives %.1f%%\n\n", raw_share * 100.0, t.score_for * 100.0);
+        Outcome o = decide(heads(100, 5), Threshold{0.5, 0});
+        check("100 people outvote 5 people, whatever the 5 hold", o.passed);
+        check("share for is 100/105", o.tally.share_for > 0.952 && o.tally.share_for < 0.953);
     }
 
-    // Empty and one-sided ballots.
+    // Empty ballots, quorum and supermajorities.
     {
-        Outcome o = decide(Ballot{}, Weighting::even(), Threshold{0.5, 0});
-        check("an empty ballot passes nothing", !o.passed);
-    }
-    {
-        Ballot b; b.heads_for = 3; b.gold_for = 10;
-        Outcome o = decide(b, Weighting::even(), Threshold{0.5, 10});
-        check("quorum is enforced", !o.passed);
-        check("the quorum failure says so", o.reason.find("quorum") != std::string::npos);
-    }
-    {
-        Ballot b; b.heads_for = 60; b.heads_against = 40;
-        b.gold_for = 60; b.gold_against = 40;
-        check("60/40 clears a simple majority",
-              decide(b, Weighting::even(), Threshold{0.5, 0}).passed);
-        check("60/40 does not clear two thirds",
-              !decide(b, Weighting::even(), Threshold{0.667, 0}).passed);
+        check("an empty ballot passes nothing", !decide(Ballot{}, Threshold{0.5, 0}).passed);
+        Outcome q = decide(heads(3, 0), Threshold{0.5, 10});
+        check("quorum is enforced", !q.passed);
+        check("the quorum failure says so", q.reason.find("quorum") != std::string::npos);
+        check("60/40 clears a simple majority", decide(heads(60, 40), Threshold{0.5, 0}).passed);
+        check("60/40 does not clear two thirds", !decide(heads(60, 40), Threshold{0.667, 0}).passed);
+        check("exactly half meets a 50% bar", decide(heads(50, 50), Threshold{0.5, 0}).passed);
     }
 
-    // Bills becoming law.
+    // Bills becoming law: the people are the legislature.
     {
         std::vector<LawRecord> code;
         i64 next_id = 1;
@@ -95,59 +82,41 @@ int main() {
         BillRecord bill;
         bill.id = 10;
         bill.title = "An act concerning weights and measures";
-        bill.classification = CodeKind::Civil;
-        bill.ballot.heads_for = 70;
-        bill.ballot.heads_against = 30;
-        bill.ballot.gold_for = 7000;
-        bill.ballot.gold_against = 3000;
+        bill.ballot = heads(70, 30);
 
-        Outcome o = enact(bill, code, Weighting::even(), Threshold{0.5, 0}, 1000, next_id);
+        Outcome o = enact(bill, code, Threshold{0.5, 0}, 1000, next_id);
         check("a passing bill becomes law", o.passed && code.size() == 1);
         check("the law records when it took effect", code[0].valid_start == 1000);
-        check("the law is in force", code[0].valid_end == 0);
+        check("the law is in force", code[0].valid_end == 0 && code[0].in_force_at(1500));
+        check("and was not in force before it passed", !code[0].in_force_at(999));
 
         BillRecord failing = bill;
         failing.title = "An act nobody wanted";
-        failing.ballot.heads_for = 10;
-        failing.ballot.heads_against = 90;
-        failing.ballot.gold_for = 1000;
-        failing.ballot.gold_against = 9000;
-        Outcome f = enact(failing, code, Weighting::even(), Threshold{0.5, 0}, 1001, next_id);
-        check("a failing bill adds no law", !f.passed && code.size() == 1);
+        failing.ballot = heads(10, 90);
+        check("a failing bill adds no law",
+              !enact(failing, code, Threshold{0.5, 0}, 1001, next_id).passed && code.size() == 1);
 
         BillRecord repeal;
         repeal.id = 11;
         repeal.repeal = true;
         repeal.target_law_id = code[0].id;
-        repeal.ballot.heads_for = 80;
-        repeal.ballot.heads_against = 20;
-        repeal.ballot.gold_for = 8000;
-        repeal.ballot.gold_against = 2000;
-        Outcome r = enact(repeal, code, Weighting::even(), Threshold{0.5, 0}, 2000, next_id);
+        repeal.ballot = heads(80, 20);
+        Outcome r = enact(repeal, code, Threshold{0.5, 0}, 2000, next_id);
         check("a repeal ends the law", r.passed && code[0].valid_end == 2000);
         check("the repealed law is kept on the record, not deleted", code.size() == 1);
-
-        Outcome again = enact(repeal, code, Weighting::even(), Threshold{0.5, 0}, 3000, next_id);
-        check("repealing an already repealed law does nothing", !again.passed);
+        check("repealing an already repealed law does nothing",
+              !enact(repeal, code, Threshold{0.5, 0}, 3000, next_id).passed);
     }
 
-    // Article V: two thirds to call, three quarters to ratify.
+    // Article V: the convention is a popular vote, not delegates.
     {
-        Ballot call;
-        call.heads_for = 70; call.heads_against = 30;
-        call.gold_for = 7000; call.gold_against = 3000;
-
         std::vector<ConventionOption> options;
-        ConventionOption a; a.id = 1; a.title = "Option A";
-        a.ballot.heads_for = 80; a.ballot.heads_against = 20;
-        a.ballot.gold_for = 8000; a.ballot.gold_against = 2000;
-        ConventionOption b; b.id = 2; b.title = "Option B";
-        b.ballot.heads_for = 60; b.ballot.heads_against = 40;
-        b.ballot.gold_for = 6000; b.ballot.gold_against = 4000;
+        ConventionOption a; a.id = 1; a.title = "Option A"; a.ballot = heads(80, 20);
+        ConventionOption b; b.id = 2; b.title = "Option B"; b.ballot = heads(60, 40);
         options.push_back(a);
         options.push_back(b);
 
-        ConventionResult r = hold_convention(call, options, Weighting::even(),
+        ConventionResult r = hold_convention(heads(70, 30), options,
                                              Threshold{0.667, 0}, Threshold{0.75, 0});
         check("70% calls the convention (two thirds needed)", r.convention_called);
         check("the 80% option ratifies (three quarters needed)", r.any_option_passed);
@@ -155,24 +124,16 @@ int main() {
         check("the 60% option does not ratify", !r.option_outcomes[1].passed);
     }
     {
-        // Convention falls short: nothing ratifies even though an option would.
-        Ballot call;
-        call.heads_for = 55; call.heads_against = 45;
-        call.gold_for = 5500; call.gold_against = 4500;
-
         std::vector<ConventionOption> options;
-        ConventionOption a; a.id = 1;
-        a.ballot.heads_for = 90; a.ballot.heads_against = 10;
-        a.ballot.gold_for = 9000; a.ballot.gold_against = 1000;
+        ConventionOption a; a.id = 1; a.ballot = heads(90, 10);
         options.push_back(a);
 
-        ConventionResult r = hold_convention(call, options, Weighting::even(),
+        ConventionResult r = hold_convention(heads(55, 45), options,
                                              Threshold{0.667, 0}, Threshold{0.75, 0});
         check("55% does not call the convention", !r.convention_called);
-        check("no option ratifies when the convention was not called",
-              !r.any_option_passed);
-        check("the record says why", r.option_outcomes[0].reason.find("not called")
-                                     != std::string::npos);
+        check("no option ratifies when the convention was not called", !r.any_option_passed);
+        check("the record says why",
+              r.option_outcomes[0].reason.find("not called") != std::string::npos);
     }
 
     std::printf("----------------------------------------------------------------\n");

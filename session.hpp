@@ -63,7 +63,6 @@ public:
     // body of law, and return what happened.
     std::vector<SessionResult> close_due(i64 now,
                                          std::vector<LawRecord>& code,
-                                         const Weighting& w,
                                          const Threshold& t,
                                          i64& next_law_id);
 

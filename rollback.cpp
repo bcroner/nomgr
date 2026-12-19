@@ -4,12 +4,11 @@ namespace nomgr {
 
 Outcome ratify(const std::string& title,
                const Ballot& b,
-               const Weighting& w,
                const Threshold& to_ratify,
                std::vector<Amendment>& amendments,
                i64 now,
                i64& next_id) {
-    Outcome o = decide(b, w, to_ratify);
+    Outcome o = decide(b, to_ratify);
     if (!o.passed) return o;
 
     Amendment a;
@@ -23,12 +22,11 @@ Outcome ratify(const std::string& title,
 }
 
 RollbackOutcome roll_back(const RollbackProposal& p,
-                          const Weighting& w,
                           const Threshold& to_roll_back,
                           std::vector<Amendment>& amendments,
                           i64 now) {
     RollbackOutcome r;
-    r.outcome = decide(p.ballot, w, to_roll_back);
+    r.outcome = decide(p.ballot, to_roll_back);
 
     if (!r.outcome.passed) {
         r.note = "rollback did not carry";
