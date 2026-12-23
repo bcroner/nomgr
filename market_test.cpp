@@ -185,6 +185,110 @@ int main() {
         check("a boycott by a non-party does not block the trade", check_trade(tc2));
     }
 
+    // --- a ban that is lifted can be placed again --------------------------
+    create_ban_participant(market, b->id, 88);
+    remove_ban_participant(market, b->id, 88);
+    create_ban_participant(market, b->id, 88);
+    check("a ban placed again after being lifted is recorded", b->bans_vtop == 0 && b->bans[0] == 88);
+    remove_ban_participant(market, b->id, 88);
+    create_require_participant(market, b->id, 88);
+    remove_require_participant(market, b->id, 88);
+    create_require_participant(market, b->id, 88);
+    check("a require placed again after removal is recorded", b->require_vtop == 0 && b->require[0] == 88);
+    remove_require_participant(market, b->id, 88);
+
+    Participant* state = market->participants[0];
+    create_ban_participant(market, 987654, 5);
+    create_require_participant(market, 987654, 5);
+    check("an unknown participant id does not change the state's entry",
+          state->bans_vtop == -1 && state->require_vtop == -1);
+    {
+        Market* empty = create_market();
+        create_ban_offer(empty, 1, 2);  create_require_offer(empty, 1, 2);
+        remove_ban_offer(empty, 1, 2);  remove_require_offer(empty, 1, 2);
+        check("bans and requires on a missing offer are ignored", empty->barter_system->offers_vtop == -1);
+    }
+
+    // --- a bank keeps both of its capacities ------------------------------
+    {
+        Bank* bank = create_bank(market, simp_vector_create(8), simp_vector_create(32), -1, 8, -1, 32);
+        check("a bank records both capacities",
+              bank->accounts_vcap == 8 && bank->account_holders_vcap == 32);
+        for (__int64 i = 0; i < 40; i++)
+            simp_vector_append(&bank->account_holders, &bank->account_holders_vtop, &bank->account_holders_vcap, i);
+        check("a bank can take on more holders than it started with",
+              bank->account_holders_vtop == 39 && bank->account_holders[39] == 39);
+    }
+
+    // --- building an offer from vouchers ----------------------------------
+    {
+        char title[] = "Bread";
+        Voucher give[2] = {}, receive[1] = {};
+        for (Voucher* v : {&give[0], &give[1], &receive[0]})
+            v->title_vtop = v->description_vtop = v->media_url_vtop = -1;
+        give[0].id = 50; give[0].classification = cold_grocery_food; give[0].gold_milligram_value = 100;
+        give[0].title = title; give[0].title_vtop = 4; give[0].title_vcap = 6;
+        give[0].valid_start = 20; give[0].valid_end = 90;
+        give[1].id = 51; give[1].gold_milligram_value = 7;
+        receive[0].id = 52; receive[0].gold_milligram_value = 11;
+        __int64 gn[2] = {3, 2}, rn[1] = {4}, who[1] = {a->id}, party[1] = {b->id}, other[1] = {4321};
+
+        auto build = [&](__int64* ban, __int64 ban_vtop) {
+            return create_offer(market, who, 0, 1, give, 1, 2, gn, 1, 2, receive, 0, 1, rn, 0, 1,
+                                10, 0, 7, 1, 12, other, 0, 1, other, 0, 1,
+                                party, 0, 1, ban, ban_vtop, 1, nullptr, -1, 0, other, 0, 1);
+        };
+        Offer* o = build(nullptr, -1);
+        check("an offer is built", o != nullptr);
+        check("its gold is each count times each value",
+              o->gives_gold_milligram_value == 314 && o->receives_gold_milligram_value == 44);
+        check("it keeps its vouchers, counts and kinds",
+              o->gives_vtop == 1 && o->gives[1].id == 51 && o->gives_voucher_counts[0] == 3 &&
+              o->receives_vtop == 0 && o->receives_voucher_counts[0] == 4 &&
+              o->gives_classifications[0] == cold_grocery_food);
+        title[0] = 'X';
+        check("its text is its own copy", std::string(o->gives[0].title) == "Bread");
+        check("it lasts only as long as the vouchers given", o->valid_start == 20 && o->valid_end == 90);
+        check("it keeps its terms", o->subscription_interval == 7 && o->intervals == 12);
+        check("it keeps its requires, bans and insurance",
+              o->participants_offering_vtop == 0 && o->participants_offering[0] == a->id &&
+              o->participants_require_vtop == 0 && o->participants_require[0] == b->id &&
+              o->bans_vtop == 0 && o->bans[0] == 4321 && o->require_vtop == -1 &&
+              o->insurance_policies_accepted_vtop == 0 && o->insurance_policies_applied_vtop == 0);
+
+        simp_offer_vector_append(&(market->barter_system->offers), &(market->barter_system->offers_vtop),
+                                 &(market->barter_system->offers_vcap), o);
+        check("the vault covers it", check_trade(create_trade_check(market, vault, o->id)));
+        Offer* clash = build(party, 0);
+        simp_offer_vector_append(&(market->barter_system->offers), &(market->barter_system->offers_vtop),
+                                 &(market->barter_system->offers_vcap), clash);
+        check("an offer's own ban is enforced", !check_trade(create_trade_check(market, vault, clash->id)));
+
+        gn[0] = -3;
+        check("a negative count is refused", build(nullptr, -1) == nullptr);
+        gn[0] = 9223372036854775807LL;
+        check("a total too large to add up is refused", build(nullptr, -1) == nullptr);
+        gn[0] = 3;
+
+        Offer* bare = create_offer(market, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0,
+                                   5, 9, 0, 0, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0,
+                                   nullptr, -1, 0, nullptr, -1, 0);
+        check("an empty offer keeps the dates it was given", bare && bare->valid_start == 5 && bare->valid_end == 9);
+
+        auto post = [&](__int64 poster) {
+            const __int64 had = market->barter_system->offers_vtop;
+            make_offer(market, poster, nullptr, -1, 0, give, 1, 2, gn, 1, 2, receive, 0, 1, rn, 0, 1,
+                       0, 0, 0, 0, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0,
+                       nullptr, -1, 0, nullptr, -1, 0);
+            return market->barter_system->offers_vtop - had;
+        };
+        check("a participant can post an offer", post(a->id) == 1);
+        Offer* last = market->barter_system->offers[market->barter_system->offers_vtop];
+        check("the poster is one of those making it",
+              last->participants_offering_vtop == 0 && last->participants_offering[0] == a->id);
+        check("someone outside the market cannot post", post(987654) == 0);
+    }
+
     Trade_Check* bad = create_trade_check(market, vault, 99999);
     check("a trade check for an unknown offer is refused", !check_trade(bad));
 

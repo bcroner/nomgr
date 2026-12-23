@@ -443,25 +443,38 @@ void make_offer(Market* market, __int64 participant_id, __int64* participants_of
     __int64* participants_require, __int64 participants_require_vtop, __int64 participants_require_vcap, __int64* participants_ban, __int64 participants_ban_vtop, __int64 participants_ban_vcap,
     __int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap) {
 
+	// Only a participant of this market can post in it.
+	bool known = false;
+	for (__int64 i = 0; i <= market->participants_vtop; i++)
+		if (market->participants[i]->id == participant_id)
+			known = true;
+	if (!known)
+		return;
+
 	Offer* offer = create_offer(market, participants_offering, participants_offering_vtop, participants_offering_vcap, give, give_vtop, give_vcap, give_voucher_counts, give_voucher_counts_vtop, give_voucher_counts_vcap, receive, receive_vtop, receive_vcap, receive_voucher_counts, receive_voucher_counts_vtop, receive_voucher_counts_vcap,
         valid_start, valid_end, subscription_interval, interval_type, intervals,
         insurance_policies_accepted, insurance_policies_accepted_vtop, insurance_policies_accepted_vcap, insurance_policies_applied, insurance_policies_applied_vtop, insurance_policies_applied_vcap,
         participants_require, participants_require_vtop, participants_require_vcap, participants_ban, participants_ban_vtop, participants_ban_vcap,
         require, require_vtop, require_vcap, bans, bans_vtop, bans_vcap);
 
-	__int64 participant_ix = 0;
-	for (__int64 i = 0; i <= market->participants_vtop; i++) {
-		if (market->participants[i]->id == participant_id) {
-			participant_ix = i;
-			break;
-		}
-	}
+	if (!offer)
+		return;
+
+	// Whoever posts an offer is one of the people making it, so the offer
+	// carries their standing even if they left themselves off the list.
+	bool listed = false;
+	for (__int64 i = 0; i <= offer->participants_offering_vtop; i++)
+		if (offer->participants_offering[i] == participant_id)
+			listed = true;
+	if (!listed)
+		simp_vector_append(&(offer->participants_offering), &(offer->participants_offering_vtop), &(offer->participants_offering_vcap), participant_id);
+
 	simp_offer_vector_append(&(market->barter_system->offers), &(market->barter_system->offers_vtop), &(market->barter_system->offers_vcap), offer);
 }
 
 void create_require_participant(Market* market, __int64 participant_id, __int64 itm) {
 
-    __int64 participant_ix = 0;
+    __int64 participant_ix = -1;
 
 	for (__int64 i = 0; i <= market->participants_vtop; i++) {
 		if (market->participants[i]->id == participant_id) {
@@ -470,9 +483,12 @@ void create_require_participant(Market* market, __int64 participant_id, __int64 
 		}
 	}
 
+	if (participant_ix == -1)        // unknown id: change nothing
+		return;
+
 	__int64 require_ix = -1;
 
-	for (__int64 i = 0; i <= market->participants[participant_ix]->require_vtop + 1; i++) {
+	for (__int64 i = 0; i <= market->participants[participant_ix]->require_vtop; i++) {
 		if (market->participants[participant_ix]->require[i] == itm) {
 			require_ix = i;
 			break;
@@ -488,7 +504,7 @@ void create_require_participant(Market* market, __int64 participant_id, __int64 
 
 void create_require_offer(Market* market, __int64 offer_id, __int64 itm) {
 
-    __int64 offer_ix = 0;
+    __int64 offer_ix = -1;
 
     for (__int64 i = 0; i <= market->barter_system->offers_vtop; i++) {
         if (market->barter_system->offers[i]->id == offer_id) {
@@ -497,9 +513,12 @@ void create_require_offer(Market* market, __int64 offer_id, __int64 itm) {
         }
     }
 
+    if (offer_ix == -1)        // unknown id: change nothing
+        return;
+
     __int64 require_ix = -1;
 
-    for (__int64 i = 0; i <= market->barter_system->offers[offer_ix]->require_vtop + 1; i++) {
+    for (__int64 i = 0; i <= market->barter_system->offers[offer_ix]->require_vtop; i++) {
         if (market->barter_system->offers[offer_ix]->require[i] == itm) {
             require_ix = i;
             break;
@@ -515,7 +534,7 @@ void create_require_offer(Market* market, __int64 offer_id, __int64 itm) {
 
 void create_ban_participant(Market* market, __int64 participant_id, __int64 itm) {
 
-    __int64 participant_ix = 0;
+    __int64 participant_ix = -1;
 
     for (__int64 i = 0; i <= market->participants_vtop; i++) {
         if (market->participants[i]->id == participant_id) {
@@ -524,9 +543,12 @@ void create_ban_participant(Market* market, __int64 participant_id, __int64 itm)
         }
     }
 
+    if (participant_ix == -1)        // unknown id: change nothing
+        return;
+
     __int64 ban_ix = -1;
 
-    for (__int64 i = 0; i <= market->participants[participant_ix]->bans_vtop + 1; i++) {
+    for (__int64 i = 0; i <= market->participants[participant_ix]->bans_vtop; i++) {
         if (market->participants[participant_ix]->bans[i] == itm) {
             ban_ix = i;
             break;
@@ -541,7 +563,7 @@ void create_ban_participant(Market* market, __int64 participant_id, __int64 itm)
 }
 void create_ban_offer(Market* market, __int64 offer_id, __int64 itm) {
 
-    __int64 offer_ix = 0;
+    __int64 offer_ix = -1;
 
     for (__int64 i = 0; i <= market->barter_system->offers_vtop; i++) {
         if (market->barter_system->offers[i]->id == offer_id) {
@@ -550,9 +572,12 @@ void create_ban_offer(Market* market, __int64 offer_id, __int64 itm) {
         }
     }
 
+    if (offer_ix == -1)        // unknown id: change nothing
+        return;
+
     __int64 ban_ix = -1;
 
-    for (__int64 i = 0; i <= market->barter_system->offers[offer_ix]->bans_vtop + 1; i++) {
+    for (__int64 i = 0; i <= market->barter_system->offers[offer_ix]->bans_vtop; i++) {
         if (market->barter_system->offers[offer_ix]->bans[i] == itm) {
             ban_ix = i;
             break;
@@ -568,7 +593,7 @@ void create_ban_offer(Market* market, __int64 offer_id, __int64 itm) {
 
 void remove_require_participant(Market* market, __int64 participant_id, __int64 itm) {
 
-    __int64 participant_ix = 0;
+    __int64 participant_ix = -1;
 
     for (__int64 i = 0; i <= market->participants_vtop; i++) {
         if (market->participants[i]->id == participant_id) {
@@ -576,6 +601,9 @@ void remove_require_participant(Market* market, __int64 participant_id, __int64 
             break;
         }
     }
+
+    if (participant_ix == -1)        // unknown id: change nothing
+        return;
 
     __int64 require_ix = -1;
 
@@ -598,7 +626,7 @@ void remove_require_participant(Market* market, __int64 participant_id, __int64 
 
 void remove_require_offer(Market* market, __int64 offer_id, __int64 itm) {
 
-    __int64 offer_ix = 0;
+    __int64 offer_ix = -1;
 
     for (__int64 i = 0; i <= market->barter_system->offers_vtop; i++) {
         if (market->barter_system->offers[i]->id == offer_id) {
@@ -606,6 +634,9 @@ void remove_require_offer(Market* market, __int64 offer_id, __int64 itm) {
             break;
         }
     }
+
+    if (offer_ix == -1)        // unknown id: change nothing
+        return;
 
     __int64 require_ix = -1;
 
@@ -628,7 +659,7 @@ void remove_require_offer(Market* market, __int64 offer_id, __int64 itm) {
 
 void remove_ban_participant(Market* market, __int64 participant_id, __int64 itm) {
 
-    __int64 participant_ix = 0;
+    __int64 participant_ix = -1;
 
     for (__int64 i = 0; i <= market->participants_vtop; i++) {
         if (market->participants[i]->id == participant_id) {
@@ -636,6 +667,9 @@ void remove_ban_participant(Market* market, __int64 participant_id, __int64 itm)
             break;
         }
     }
+
+    if (participant_ix == -1)        // unknown id: change nothing
+        return;
 
     __int64 ban_ix = -1;
 
@@ -658,7 +692,7 @@ void remove_ban_participant(Market* market, __int64 participant_id, __int64 itm)
 
 void remove_ban_offer(Market* market, __int64 offer_id, __int64 itm) {
 
-    __int64 offer_ix = 0;
+    __int64 offer_ix = -1;
 
     for (__int64 i = 0; i <= market->barter_system->offers_vtop; i++) {
         if (market->barter_system->offers[i]->id == offer_id) {
@@ -666,6 +700,9 @@ void remove_ban_offer(Market* market, __int64 offer_id, __int64 itm) {
             break;
         }
     }
+
+    if (offer_ix == -1)        // unknown id: change nothing
+        return;
 
     __int64 ban_ix = -1;
 
@@ -686,160 +723,139 @@ void remove_ban_offer(Market* market, __int64 offer_id, __int64 itm) {
 
 }
 
+// --- copying what an offer is made of --------------------------------------
+//
+// An offer keeps its own copy of everything it is given, so the caller may free
+// or reuse the originals. "vtop" is the index of the last item, -1 when empty.
+
+static __int64 room_for(__int64 vtop) {
+    return vtop + 2 > 16 ? vtop + 2 : 16;
+}
+
+static void copy_ids(__int64*& to, __int64& to_vtop, __int64& to_vcap, const __int64* from, __int64 from_vtop) {
+
+    if (!from) from_vtop = -1;
+    to_vcap = room_for(from_vtop);
+    to_vtop = from_vtop;
+    to = new __int64[to_vcap]();
+    for (__int64 i = 0; i <= from_vtop; i++)
+        to[i] = from[i];
+}
+
+static void copy_text(char*& to, __int64& to_vtop, __int64& to_vcap, const char* from, __int64 from_vtop) {
+
+    if (!from) from_vtop = -1;
+    to_vcap = room_for(from_vtop);
+    to_vtop = from_vtop;
+    to = new char[to_vcap]();        // zero filled, so always terminated
+    for (__int64 i = 0; i <= from_vtop; i++)
+        to[i] = from[i];
+}
+
+static Voucher copy_voucher(const Voucher& v) {
+
+    Voucher c = v;
+    copy_text(c.title, c.title_vtop, c.title_vcap, v.title, v.title_vtop);
+    copy_text(c.description, c.description_vtop, c.description_vcap, v.description, v.description_vtop);
+    copy_text(c.media_url, c.media_url_vtop, c.media_url_vcap, v.media_url, v.media_url_vtop);
+    return c;
+}
+
+// Total gold value of one side: each voucher's value times how many of it.
+// A voucher with no count given counts once. False when a count or value is
+// negative or the total overflows: a negative would let an offer understate
+// what it takes from the vault.
+static bool side_value(const Voucher* v, __int64 vtop, const __int64* counts, __int64 counts_vtop, __int64& total) {
+
+    const __int64 most = 9223372036854775807LL;
+    total = 0;
+    for (__int64 i = 0; i <= vtop; i++) {
+        const __int64 n = counts && i <= counts_vtop ? counts[i] : 1;
+        const __int64 each = v[i].gold_milligram_value;
+        if (n < 0 || each < 0) return false;
+        if (n > 0 && each > (most - total) / n) return false;
+        total += n * each;
+    }
+    return true;
+}
+
+static void copy_side(Voucher*& to, __int64& to_vtop, __int64& to_vcap,
+                      vocabumalary*& kinds, __int64& kinds_vtop, __int64& kinds_vcap,
+                      __int64*& counts, __int64& counts_vtop, __int64& counts_vcap,
+                      const Voucher* from, __int64 from_vtop, const __int64* from_counts, __int64 from_counts_vtop) {
+
+    to_vcap = kinds_vcap = counts_vcap = room_for(from_vtop);
+    to_vtop = kinds_vtop = counts_vtop = from_vtop;
+    to = new Voucher[to_vcap]();
+    kinds = new vocabumalary[kinds_vcap]();
+    counts = new __int64[counts_vcap]();
+    for (__int64 i = 0; i <= from_vtop; i++) {
+        to[i] = copy_voucher(from[i]);
+        kinds[i] = from[i].classification;
+        counts[i] = from_counts && i <= from_counts_vtop ? from_counts[i] : 1;
+    }
+}
+
+// Returns nullptr when a count or gold value is negative or too large to add up.
 Offer* create_offer(Market* market, __int64* participants_offering, __int64 participants_offering_vtop, __int64 participants_offering_vcap, Voucher* give, __int64 give_vtop, __int64 give_vcap, __int64* give_voucher_counts, __int64 give_voucher_counts_vtop, __int64 give_voucher_counts_vcap, Voucher* receive, __int64 receive_vtop, __int64 receive_vcap, __int64* receive_voucher_counts, __int64 receive_voucher_counts_vtop, __int64 receive_voucher_counts_vcap,
     __int64 valid_start, __int64 valid_end, __int64 subscription_interval, __int64 interval_type, __int64 intervals,
     __int64* insurance_policies_accepted, __int64 insurance_policies_accepted_vtop, __int64 insurance_policies_accepted_vcap, __int64* insurance_policies_applied, __int64 insurance_policies_applied_vtop, __int64 insurance_policies_applied_vcap,
     __int64* participants_require, __int64 participants_require_vtop, __int64 participants_require_vcap, __int64* participants_ban, __int64 participants_ban_vtop, __int64 participants_ban_vcap,
     __int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap) {
 
+    if (!give) give_vtop = -1;
+    if (!receive) receive_vtop = -1;
+
+    __int64 gives_value = 0, receives_value = 0;
+    if (!side_value(give, give_vtop, give_voucher_counts, give_voucher_counts_vtop, gives_value) ||
+        !side_value(receive, receive_vtop, receive_voucher_counts, receive_voucher_counts_vtop, receives_value))
+        return nullptr;
+
     Offer* offer = new Offer();
 
-	offer->id = retrieve_offer_id(market->id_pool);
+    offer->id = retrieve_offer_id(market->id_pool);
+    offer->gives_gold_milligram_value = gives_value;
+    offer->receives_gold_milligram_value = receives_value;
 
-    offer->participants_offering = simp_vector_create(participants_offering_vtop + 1);
-    offer->gives = new Voucher[give_vtop + 1 > 0 ? give_vtop + 1 : 1]();
-    offer->gives_voucher_counts = simp_vector_create(16);
-    offer->receives = new Voucher[16]();
-    offer->receives_voucher_counts = simp_vector_create(16);
-    offer->gives_gold_milligram_value = 0;
-    offer->receives_gold_milligram_value = 0;
-    offer->valid_start = 0;
-    offer->valid_end = 0;
-	offer->subscription_interval = 0;
-	offer->interval_type = 0;
-    offer->intervals = 0;
-	offer->insurance_policies_accepted = simp_vector_create(16);
-	offer->insurance_policies_applied = simp_vector_create(16);
-    offer->participants_require = simp_vector_create(16);
-    offer->participants_ban = simp_vector_create(16);
-    offer->require = simp_vector_create(16);
-    offer->bans = simp_vector_create(16);
+    copy_side(offer->gives, offer->gives_vtop, offer->gives_vcap,
+              offer->gives_classifications, offer->gives_classifications_vtop, offer->gives_classifications_vcap,
+              offer->gives_voucher_counts, offer->gives_voucher_counts_vtop, offer->gives_voucher_counts_vcap,
+              give, give_vtop, give_voucher_counts, give_voucher_counts_vtop);
+    copy_side(offer->receives, offer->receives_vtop, offer->receives_vcap,
+              offer->receives_classifications, offer->receives_classifications_vtop, offer->receives_classifications_vcap,
+              offer->receives_voucher_counts, offer->receive_voucher_counts_vtop, offer->receive_voucher_counts_vcap,
+              receive, receive_vtop, receive_voucher_counts, receive_voucher_counts_vtop);
 
-    offer->participants_offering_vtop = -1;
-    offer->participants_offering_vcap = 16;
-    offer->gives_vtop = -1;
-    offer->gives_vcap = 16;
-    offer->gives_voucher_counts_vtop = -1;
-    offer->gives_voucher_counts_vcap = 16;
-    offer->receives_vtop = -1;
-    offer->receives_vcap = 16;
-    offer->receive_voucher_counts_vtop = -1;
-    offer->receive_voucher_counts_vcap = 16;
-    offer->insurance_policies_accepted_vtop = -1;
-    offer->insurance_policies_accepted_vcap = 16;
-    offer->insurance_policies_applied_vtop = -1;
-    offer->insurance_policies_applied_vcap = 16;
-    offer->participants_require_vtop = -1;
-    offer->participants_require_vcap = 16;
-    offer->participants_ban_vtop = -1;
-    offer->participants_ban_vcap = 16;
-    offer->require_vtop = -1;
-    offer->require_vcap = 16;
-    offer->bans_vtop = -1;
-    offer->bans_vcap = 16;
-
-	for (__int64 i = 0; i <= participants_offering_vtop; i++)
-		simp_vector_append(&(offer->participants_offering), &(offer->participants_offering_vtop), &(offer->participants_offering_vcap),
-			simp_vector_read(participants_offering, participants_offering_vtop, participants_offering_vcap, i));
-
-
-	for (__int64 i = 0; i <= give_vtop; i++) {
-            
-		offer->gives[i].id = give[i].id;
-
-		for (__int64 j = 0; j <= give[i].title_vtop+1; j++)
-			offer->gives[i].title[j] = give[i].title[j];
-		offer->gives[i].title_vtop = give[i].title_vtop;
-		offer->gives[i].title_vcap = give[i].title_vcap;
-
-        for (__int64 j = 0; j <= give[i].description_vtop; j++)
-            offer->gives[i].description[j] = give[i].description[j];
-        offer->gives[i].description_vtop = give[i].description_vtop;
-        offer->gives[i].description_vcap = give[i].description_vcap;
-
-        for (__int64 j = 0; j <= give[i].media_url_vtop; j++)
-            offer->gives[i].media_url[j] = give[i].media_url[j];
-        offer->gives[i].media_url_vtop = give[i].media_url_vtop;
-        offer->gives[i].media_url_vcap = give[i].media_url_vcap;
-
-        offer->valid_start = give[i].valid_start;
-        offer->valid_end = give[i].valid_end;
-        offer->subscription_interval = give[i].subscription_interval;
-        offer->interval_type = give[i].interval_type;
-        offer->intervals = give[i].intervals;
-
-        offer->gives_gold_milligram_value = 0;
-
-		for (__int64 j = 0; j <= give_voucher_counts_vtop; j++)
-            offer->gives_gold_milligram_value += give[i].gold_milligram_value;
-	}
-
-    for (__int64 i = 0; i <= receive_vtop; i++) {
-
-        offer->receives[i].id = receive[i].id;
-
-        for (__int64 j = 0; j <= receive[i].title_vtop; j++)
-            offer->receives[i].title[j] = receive[i].title[j];
-        offer->receives[i].title_vtop = receive[i].title_vtop;
-        offer->receives[i].title_vcap = receive[i].title_vcap;
-
-        for (__int64 j = 0; j <= receive[i].description_vtop; j++)
-            offer->receives[i].description[j] = receive[i].description[j];
-        offer->receives[i].description_vtop = receive[i].description_vtop;
-        offer->receives[i].description_vcap = receive[i].description_vcap;
-
-        for (__int64 j = 0; j <= receive[i].media_url_vtop; j++)
-            offer->receives[i].media_url[j] = receive[i].media_url[j];
-        offer->receives[i].media_url_vtop = receive[i].media_url_vtop;
-        offer->receives[i].media_url_vcap = receive[i].media_url_vcap;
-
-        offer->valid_start = receive[i].valid_start;
-        offer->valid_end = receive[i].valid_end;
-        offer->subscription_interval = receive[i].subscription_interval;
-        offer->interval_type = receive[i].interval_type;
-        offer->intervals = receive[i].intervals;
-
-        offer->receives_gold_milligram_value = 0;
-
-        for (__int64 j = 0; j <= receive_voucher_counts_vtop; j++)
-            offer->receives_gold_milligram_value += receive[i].gold_milligram_value;
+    // The offer stands while the caller says it does AND every voucher given is
+    // good: the latest start and the earliest end. An end of 0 means no end, as
+    // it does for laws.
+    offer->valid_start = valid_start;
+    offer->valid_end = valid_end;
+    for (__int64 i = 0; i <= give_vtop; i++) {
+        if (give[i].valid_start > offer->valid_start)
+            offer->valid_start = give[i].valid_start;
+        if (give[i].valid_end != 0 && (offer->valid_end == 0 || give[i].valid_end < offer->valid_end))
+            offer->valid_end = give[i].valid_end;
     }
-
-    offer->valid_start = give[0].valid_start;
-
-	for (__int64 j = 1; j <= give_vtop; j++)
-		if (give[j].valid_start < offer->valid_start)
-			offer->valid_start = give[j].valid_start;
-
-    offer->valid_end = give[0].valid_end;
-
-    for (__int64 j = 1; j <= give_vtop; j++)
-        if (give[j].valid_end < offer->valid_end)
-            offer->valid_end = give[j].valid_end;
-
 
     offer->subscription_interval = subscription_interval;
     offer->interval_type = interval_type;
     offer->intervals = intervals;
 
-	for (__int64 j = 0; j <= insurance_policies_accepted_vtop; j++)
-		offer->insurance_policies_accepted[j] = insurance_policies_accepted[j];
-
-    for (__int64 j = 0; j <= insurance_policies_applied_vtop; j++)
-        offer->insurance_policies_applied[j] = insurance_policies_applied[j];
-
-    offer->gives_vtop = -1;
-    offer->gives_vcap = 16;
-    offer->gives_voucher_counts_vtop = -1;
-    offer->gives_voucher_counts_vcap = 16;
-    offer->receives_vtop = -1;
-    offer->receives_vcap = 16;
-    offer->receive_voucher_counts_vtop = -1;
-    offer->receive_voucher_counts_vcap = 16;
-    offer->insurance_policies_accepted_vtop = -1;
-    offer->insurance_policies_accepted_vcap = 16;
-    offer->insurance_policies_applied_vtop = -1;
-    offer->insurance_policies_applied_vcap = 16;
+    copy_ids(offer->participants_offering, offer->participants_offering_vtop, offer->participants_offering_vcap,
+             participants_offering, participants_offering_vtop);
+    copy_ids(offer->insurance_policies_accepted, offer->insurance_policies_accepted_vtop, offer->insurance_policies_accepted_vcap,
+             insurance_policies_accepted, insurance_policies_accepted_vtop);
+    copy_ids(offer->insurance_policies_applied, offer->insurance_policies_applied_vtop, offer->insurance_policies_applied_vcap,
+             insurance_policies_applied, insurance_policies_applied_vtop);
+    copy_ids(offer->insurance_policies_required, offer->insurance_policies_required_vtop, offer->insurance_policies_required_vcap,
+             nullptr, -1);
+    copy_ids(offer->participants_require, offer->participants_require_vtop, offer->participants_require_vcap,
+             participants_require, participants_require_vtop);
+    copy_ids(offer->participants_ban, offer->participants_ban_vtop, offer->participants_ban_vcap,
+             participants_ban, participants_ban_vtop);
+    copy_ids(offer->require, offer->require_vtop, offer->require_vcap, require, require_vtop);
+    copy_ids(offer->bans, offer->bans_vtop, offer->bans_vcap, bans, bans_vtop);
 
     return offer;
 
@@ -1033,7 +1049,7 @@ Bank* create_bank(Market* market, __int64* accounts, __int64* account_holders, _
 	bank->accounts_vtop = accounts_vtop;
 	bank->accounts_vcap = accounts_vcap;
 	bank->account_holders_vtop = account_holders_vtop;
-	bank->accounts_vcap = account_holders_vcap;
+	bank->account_holders_vcap = account_holders_vcap;
 
     return bank;
 
@@ -1211,6 +1227,7 @@ bool check_trade(Trade_Check* trade_check) {
 }
 
 int nomgr_unused_main() {
+	return 0;
 }
 
 #endif
