@@ -11,6 +11,13 @@
 #define TRUE_2SAT 1
 #define FALSE_2SAT -1
 
+// Any negative time given to a check means: read the system clock.
+#define SYSTEM_CLOCK -1
+
+#include "credit.hpp"
+
+#include <vector>
+
 typedef struct ID_Pool_tag {
 
 	/*
@@ -236,6 +243,10 @@ typedef struct Offer_tag {
 	__int64 bans_vtop;
 	__int64 bans_vcap;
 
+	// The lowest rating this offer accepts from the insurer behind a policy it
+	// requires. CCC, the default, turns away only an insurer in default.
+	nomgr::Grade insurer_grade_required = nomgr::Grade::CCC;
+
 } Offer;
 
 typedef struct Barter_System_tag {
@@ -451,6 +462,52 @@ typedef struct Participant_tag {
 
 } Participant;
 
+// An insurance policy as its insurer issued it. This register is the only thing
+// that makes a policy real: an offer that lists a policy id is making a claim,
+// and check_trade tests that claim here.
+typedef struct Insurance_Policy_tag {
+
+	__int64 id;
+	__int64 insurer;                 // participant who pays claims
+	__int64 holder;                  // participant who bought it and applies it to offers
+	__int64 beneficiary;             // participant it protects
+	__int64 gold_milligram_limit;
+	__int64 valid_start;
+	__int64 valid_end;               // first moment it is no longer in force; 0 means no end
+	bool cancelled;
+	__int64 cancelled_at;            // losses before this are still covered
+
+} Insurance_Policy;
+
+enum insurance_claim_status {
+	claim_open,                      // the insurer has not answered
+	claim_refused,                   // the insurer said no
+	claim_upheld,                    // the people said it must pay
+	claim_paid,                      // the person protected says the gold arrived
+	claim_dismissed                  // the people said nothing is owed
+};
+
+typedef struct Insurance_Claim_tag {
+
+	__int64 id;
+	__int64 policy_id;
+	__int64 gold_milligram_value;
+	__int64 filed_at;
+	__int64 clock_from;              // the deadline runs from here: filing, or being upheld
+	__int64 closed_at;
+	bool fought;                     // refused, then upheld
+	insurance_claim_status status;
+
+} Insurance_Claim;
+
+// Vault gold an insurer has set aside for claims. It cannot also be traded.
+typedef struct Insurer_Pledge_tag {
+
+	__int64 insurer;
+	__int64 gold_deposit_id;
+
+} Insurer_Pledge;
+
 typedef struct Market_tag {
 
 	ID_Pool* id_pool;
@@ -458,6 +515,7 @@ typedef struct Market_tag {
 	Participant** participants;
 	Account** accounts;
 	Bank** banks;
+	Insurance_Policy** insurance_policies;
 
 	__int64 participants_vtop;
 	__int64 participants_vcap;
@@ -465,6 +523,12 @@ typedef struct Market_tag {
 	__int64 accounts_vcap;
 	__int64 banks_vtop;
 	__int64 banks_vcap;
+	__int64 insurance_policies_vtop;
+	__int64 insurance_policies_vcap;
+
+	std::vector<Insurance_Claim> insurance_claims;
+	std::vector<Insurer_Pledge> insurer_pledges;
+	nomgr::CreditRules credit_rules;
 
 } Market;
 
@@ -475,6 +539,11 @@ typedef struct Trade_Check_tag {
 	Market* market;
 	Vault* vault;
 	__int64 offer_id;
+
+	// When to judge policies at, in the same units as their dates. SYSTEM_CLOCK
+	// reads the clock (Unix seconds) at every check, so a policy that expires
+	// while its offer is queued is caught on dequeue.
+	__int64 now;
 
 } Trade_Check;
 
@@ -579,7 +648,35 @@ Barter_System* create_barter_system();
 Market* create_market();
 ID_Pool* create_id_pool();
 System* create_system();
-Trade_Check* create_trade_check(Market* market, Vault* vault, __int64 offer_id);
+Trade_Check* create_trade_check(Market* market, Vault* vault, __int64 offer_id, __int64 now = SYSTEM_CLOCK);
+// Returns nullptr unless all three are participants, the insurer is not insuring
+// itself, the limit is more than zero and the policy ends after it starts.
+Insurance_Policy* issue_insurance_policy(Market* market, __int64 insurer, __int64 holder, __int64 beneficiary,
+	__int64 gold_milligram_limit, __int64 valid_start, __int64 valid_end);
+// Only the insurer that issued a policy can cancel it. Cancel it too when it has paid out.
+// Losses before the cancellation can still be claimed.
+bool cancel_insurance_policy(Market* market, __int64 insurer, __int64 policy_id, __int64 now = SYSTEM_CLOCK);
+Insurance_Policy* find_insurance_policy(Market* market, __int64 policy_id);
+bool insurance_policy_in_force(Market* market, __int64 policy_id, __int64 now = SYSTEM_CLOCK);
+
+// --- insurer credit ratings (the arithmetic is in credit.hpp) ---------------
+//
+// No one reports on themselves: the person protected files a claim and confirms
+// payment, the insurer may only refuse, and the people settle a disagreement.
+
+// Set a deposit in the vault aside for one insurer's claims. False if it is not there or already pledged.
+bool pledge_gold(Market* market, Vault* vault, __int64 insurer, __int64 gold_deposit_id);
+// Take it back. Refused unless what stays covers every promise in full.
+bool release_gold(Market* market, Vault* vault, __int64 insurer, __int64 gold_deposit_id, __int64 now = SYSTEM_CLOCK);
+// Returns the claim's id, or -1 if the policy did not cover this person, that moment or that much.
+__int64 file_insurance_claim(Market* market, __int64 policy_id, __int64 claimant, __int64 gold_milligram_value, __int64 loss_at, __int64 now = SYSTEM_CLOCK);
+bool refuse_insurance_claim(Market* market, __int64 insurer, __int64 claim_id, __int64 now = SYSTEM_CLOCK);
+// Record the people's verdict (nomgr::adjudicate): is it owed? A refused claim is judged once.
+bool judge_insurance_claim(Market* market, __int64 claim_id, bool owed, __int64 now = SYSTEM_CLOCK);
+bool confirm_insurance_claim_paid(Market* market, __int64 claimant, __int64 claim_id, __int64 now = SYSTEM_CLOCK);
+nomgr::InsurerRecord insurer_record(Market* market, Vault* vault, __int64 insurer, __int64 now = SYSTEM_CLOCK);
+nomgr::CreditRating insurer_rating(Market* market, Vault* vault, __int64 insurer, __int64 now = SYSTEM_CLOCK);
+bool require_insurer_grade(Market* market, __int64 offer_id, nomgr::Grade grade);
 bool check_trade(Trade_Check* trade_check);
 
 #endif

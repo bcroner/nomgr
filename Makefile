@@ -7,7 +7,7 @@ VOTES = vote.cpp
 
 TESTS = sat2_test trade_check_test vault_check_test structural_check_test \
         triggerable_test market_test vote_test session_test rollback_test \
-        executive_test judicial_test electorate_test
+        executive_test judicial_test electorate_test credit_test
 
 .PHONY: all test clean bench
 all: nomgr
@@ -31,6 +31,9 @@ triggerable_test: $(CORE) triggerable_test.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 market_test: NOMGR.cpp $(CORE) market_test.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+credit_test: NOMGR.cpp $(CORE) credit_test.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 vote_test: $(VOTES) vote_test.cpp

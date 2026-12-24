@@ -8,7 +8,9 @@
 #include "triggerable.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <iostream>
+#include <map>
 #include <set>
 #include <future>
 #include <list>
@@ -1075,6 +1077,9 @@ Market* create_market() {
     market->accounts_vcap = 16;
     market->banks_vtop = -1;
     market->banks_vcap = 16;
+    market->insurance_policies = new Insurance_Policy*[16];
+    market->insurance_policies_vtop = -1;
+    market->insurance_policies_vcap = 16;
 
 	// create the state participant and the state account so people can pay their taxes and successful votes on bills and Article V issues may result in the issuance of new vouchers to the state account. The state is not a person and has no vote.
 
@@ -1106,9 +1111,282 @@ static void collect_refs(const __int64* ids, __int64 vtop, nomgr::Kind kind,
         out.push_back(nomgr::Ref{kind, ids[i]});
 }
 
+// --- insurance policies ----------------------------------------------------
+
+static bool is_participant(Market* market, __int64 id) {
+    for (__int64 i = 0; i <= market->participants_vtop; i++)
+        if (market->participants[i] && market->participants[i]->id == id) return true;
+    return false;
+}
+
+Insurance_Policy* issue_insurance_policy(Market* market, __int64 insurer, __int64 holder, __int64 beneficiary,
+    __int64 gold_milligram_limit, __int64 valid_start, __int64 valid_end) {
+
+    if (!market || insurer == holder || gold_milligram_limit <= 0 || valid_start < 0 ||
+        (valid_end != 0 && valid_end <= valid_start) ||
+        !is_participant(market, insurer) || !is_participant(market, holder) || !is_participant(market, beneficiary))
+        return nullptr;
+
+    Insurance_Policy* policy = new Insurance_Policy();
+    // Policy ids are never handed back to the pool, so a dead policy's id can
+    // never come to mean a live one.
+    policy->id = id_pool_retrieve(market->id_pool);
+    policy->insurer = insurer;
+    policy->holder = holder;
+    policy->beneficiary = beneficiary;
+    policy->gold_milligram_limit = gold_milligram_limit;
+    policy->valid_start = valid_start;
+    policy->valid_end = valid_end;
+    policy->cancelled = false;
+
+    if (market->insurance_policies_vtop + 1 == market->insurance_policies_vcap) {
+        Insurance_Policy** bigger = new Insurance_Policy*[market->insurance_policies_vcap * 2];
+        std::copy(market->insurance_policies, market->insurance_policies + market->insurance_policies_vcap, bigger);
+        delete[] market->insurance_policies;
+        market->insurance_policies = bigger;
+        market->insurance_policies_vcap *= 2;
+    }
+    market->insurance_policies[++market->insurance_policies_vtop] = policy;
+    return policy;
+}
+
+Insurance_Policy* find_insurance_policy(Market* market, __int64 policy_id) {
+    if (!market) return nullptr;
+    for (__int64 i = 0; i <= market->insurance_policies_vtop; i++)
+        if (market->insurance_policies[i]->id == policy_id) return market->insurance_policies[i];
+    return nullptr;
+}
+
+static __int64 at_time(__int64 now) {
+    return now < 0 ? static_cast<__int64>(std::time(nullptr)) : now;
+}
+
+bool cancel_insurance_policy(Market* market, __int64 insurer, __int64 policy_id, __int64 now) {
+    Insurance_Policy* policy = find_insurance_policy(market, policy_id);
+    if (!policy || policy->insurer != insurer || policy->cancelled) return false;
+    policy->cancelled = true;
+    policy->cancelled_at = at_time(now);
+    return true;
+}
+
+static bool in_force_at(const Insurance_Policy* policy, __int64 now) {
+    now = at_time(now);
+    return policy && policy->valid_start <= now && (policy->valid_end == 0 || now < policy->valid_end) &&
+           (!policy->cancelled || now < policy->cancelled_at);
+}
+
+bool insurance_policy_in_force(Market* market, __int64 policy_id, __int64 now) {
+    return in_force_at(find_insurance_policy(market, policy_id), now);
+}
+
+// --- insurer credit ratings --------------------------------------------------
+
+static std::map<__int64, __int64> deposits_by_id(Vault* vault) {
+    std::map<__int64, __int64> out;
+    if (vault && vault->gold_deposits)
+        for (__int64 i = 0; i <= vault->gold_deposits_vtop; i++)
+            if (vault->gold_deposits[i])
+                out[vault->gold_deposits[i]->id] = vault->gold_deposits[i]->gold_milligram_value;
+    return out;
+}
+
+bool pledge_gold(Market* market, Vault* vault, __int64 insurer, __int64 gold_deposit_id) {
+    if (!market || !is_participant(market, insurer) || !deposits_by_id(vault).count(gold_deposit_id)) return false;
+    for (const Insurer_Pledge& p : market->insurer_pledges)
+        if (p.gold_deposit_id == gold_deposit_id) return false;
+    market->insurer_pledges.push_back({insurer, gold_deposit_id});
+    return true;
+}
+
+bool release_gold(Market* market, Vault* vault, __int64 insurer, __int64 gold_deposit_id, __int64 now) {
+    if (!market) return false;
+    std::vector<Insurer_Pledge>& all = market->insurer_pledges;
+    for (std::size_t i = 0; i < all.size(); i++) {
+        if (all[i].insurer != insurer || all[i].gold_deposit_id != gold_deposit_id) continue;
+        const Insurer_Pledge kept = all[i];
+        all.erase(all.begin() + static_cast<std::ptrdiff_t>(i));
+        const nomgr::InsurerRecord left = insurer_record(market, vault, insurer, now);
+        if (left.pledged >= left.promised) return true;
+        all.push_back(kept);
+        return false;
+    }
+    return false;
+}
+
+static Insurance_Claim* find_claim(Market* market, __int64 claim_id) {
+    if (market)
+        for (Insurance_Claim& c : market->insurance_claims)
+            if (c.id == claim_id) return &c;
+    return nullptr;
+}
+
+__int64 file_insurance_claim(Market* market, __int64 policy_id, __int64 claimant, __int64 gold_milligram_value,
+                             __int64 loss_at, __int64 now) {
+    now = at_time(now);
+    const Insurance_Policy* policy = find_insurance_policy(market, policy_id);
+    if (!policy || policy->beneficiary != claimant || gold_milligram_value <= 0 ||
+        loss_at < 0 || loss_at > now || !in_force_at(policy, loss_at)) return -1;
+    __int64 left = policy->gold_milligram_limit;
+    for (const Insurance_Claim& c : market->insurance_claims)
+        if (c.policy_id == policy_id && c.status != claim_dismissed) left -= c.gold_milligram_value;
+    if (gold_milligram_value > left) return -1;
+    Insurance_Claim c = {id_pool_retrieve(market->id_pool), policy_id, gold_milligram_value, now, now, 0, false, claim_open};
+    market->insurance_claims.push_back(c);
+    return c.id;
+}
+
+bool refuse_insurance_claim(Market* market, __int64 insurer, __int64 claim_id, __int64 now) {
+    Insurance_Claim* c = find_claim(market, claim_id);
+    if (!c || c->status != claim_open || find_insurance_policy(market, c->policy_id)->insurer != insurer) return false;
+    c->status = claim_refused;
+    c->closed_at = at_time(now);
+    return true;
+}
+
+bool judge_insurance_claim(Market* market, __int64 claim_id, bool owed, __int64 now) {
+    Insurance_Claim* c = find_claim(market, claim_id);
+    if (!c || c->status == claim_paid || c->status == claim_dismissed) return false;
+    if (owed) {
+        // Being told twice does not buy the insurer more time.
+        if (c->status == claim_upheld) return false;
+        if (c->status == claim_refused) {
+            c->fought = true;
+            c->clock_from = at_time(now);
+        }
+        c->status = claim_upheld;
+        c->closed_at = 0;
+    } else {
+        c->status = claim_dismissed;
+        c->closed_at = at_time(now);
+    }
+    return true;
+}
+
+bool confirm_insurance_claim_paid(Market* market, __int64 claimant, __int64 claim_id, __int64 now) {
+    Insurance_Claim* c = find_claim(market, claim_id);
+    if (!c || c->status == claim_paid || c->status == claim_dismissed ||
+        find_insurance_policy(market, c->policy_id)->beneficiary != claimant) return false;
+    c->status = claim_paid;
+    c->closed_at = at_time(now);
+    return true;
+}
+
+nomgr::InsurerRecord insurer_record(Market* market, Vault* vault, __int64 insurer, __int64 now) {
+
+    nomgr::InsurerRecord out;
+    if (!market) return out;
+    now = at_time(now);
+    const nomgr::CreditRules& rules = market->credit_rules;
+
+    // A pledge counts only while its gold is really in the vault.
+    const std::map<__int64, __int64> held = deposits_by_id(vault);
+    for (const Insurer_Pledge& p : market->insurer_pledges) {
+        const auto gold = held.find(p.gold_deposit_id);
+        if (p.insurer == insurer && gold != held.end()) out.pledged += gold->second;
+    }
+
+    std::map<__int64, const Insurance_Policy*> mine;
+    for (__int64 i = 0; i <= market->insurance_policies_vtop; i++) {
+        const Insurance_Policy* policy = market->insurance_policies[i];
+        if (policy->insurer != insurer) continue;
+        mine[policy->id] = policy;
+        if (in_force_at(policy, now)) out.promised += policy->gold_milligram_limit;
+    }
+
+    std::map<__int64, bool> human;
+    for (__int64 i = 0; i <= market->participants_vtop; i++)
+        human[market->participants[i]->id] = market->participants[i]->natural_person;
+
+    std::set<__int64> people;
+    for (const Insurance_Claim& c : market->insurance_claims) {
+        const auto policy = mine.find(c.policy_id);
+        if (policy == mine.end()) continue;
+        if (c.status == claim_open || c.status == claim_upheld) {
+            // A live policy's limit already includes its claims.
+            if (!in_force_at(policy->second, now)) out.promised += c.gold_milligram_value;
+            if (now - c.clock_from > rules.claim_deadline) out.overdue++;
+        } else if (c.status == claim_paid && now - c.closed_at <= rules.look_back) {
+            const bool late = c.closed_at - c.clock_from > rules.claim_deadline;
+            (late || c.fought ? out.paid_badly : out.paid_well)++;
+            const Insurance_Policy* p = policy->second;
+            // Only people count, and not the insurer paying itself.
+            if (human[p->beneficiary] && p->beneficiary != insurer) people.insert(p->beneficiary);
+        }
+    }
+    out.people_paid = static_cast<std::int64_t>(people.size());
+    return out;
+}
+
+nomgr::CreditRating insurer_rating(Market* market, Vault* vault, __int64 insurer, __int64 now) {
+    return nomgr::rate_insurer(insurer_record(market, vault, insurer, now),
+                               market ? market->credit_rules : nomgr::CreditRules());
+}
+
+bool require_insurer_grade(Market* market, __int64 offer_id, nomgr::Grade grade) {
+    for (__int64 i = 0; i <= market->barter_system->offers_vtop; i++)
+        if (market->barter_system->offers[i]->id == offer_id) {
+            market->barter_system->offers[i]->insurer_grade_required = grade;
+            return true;
+        }
+    return false;
+}
+
+// --- judging an offer's policies and dates -------------------------------------
+
+static bool among(const __int64* ids, __int64 vtop, __int64 id) {
+    return ids && std::find(ids, ids + vtop + 1, id) != ids + vtop + 1;
+}
+
+// One check's view of the register, so each insurer is rated at most once.
+struct Register {
+    Market* market;
+    Vault* vault;
+    __int64 now;
+    std::map<__int64, const Insurance_Policy*> policies;
+    std::map<__int64, nomgr::Grade> grades;
+
+    Register(Market* m, Vault* v, __int64 t) : market(m), vault(v), now(at_time(t)) {
+        for (__int64 i = 0; i <= m->insurance_policies_vtop; i++)
+            policies[m->insurance_policies[i]->id] = m->insurance_policies[i];
+    }
+    const Insurance_Policy* find(__int64 id) const {
+        const auto it = policies.find(id);
+        return it == policies.end() ? nullptr : it->second;
+    }
+    nomgr::Grade grade(__int64 insurer) {
+        const auto it = grades.find(insurer);
+        if (it != grades.end()) return it->second;
+        return grades[insurer] = insurer_rating(market, vault, insurer, now).grade;
+    }
+};
+
+// Every policy an offer relies on must be in force and be the right policy.
+//   applied   "I carry this": it must be held by someone making the offer
+//   required  "I need this": it must protect someone making the offer, and its
+//             insurer must be rated at least as high as the offer asks
+// A policy that fails is both required and banned, so the offer cannot trigger,
+// nor can any offer that depends on it.
+static void collect_policies(Register& reg, const Offer* o, nomgr::Conditions& c) {
+    auto each = [&](const __int64* ids, __int64 vtop, bool required) {
+        if (!ids) return;
+        for (__int64 i = 0; i <= vtop; i++) {
+            const Insurance_Policy* policy = reg.find(ids[i]);
+            const nomgr::Ref ref = nomgr::policy_ref(ids[i]);
+            c.requires_all.push_back(ref);
+            if (!in_force_at(policy, reg.now) ||
+                !among(o->participants_offering, o->participants_offering_vtop,
+                       required ? policy->beneficiary : policy->holder) ||
+                (required && reg.grade(policy->insurer) < o->insurer_grade_required))
+                c.bans.push_back(ref);
+        }
+    };
+    each(o->insurance_policies_required, o->insurance_policies_required_vtop, true);
+    each(o->insurance_policies_applied, o->insurance_policies_applied_vtop, false);
+}
+
 // Translate the market's require / ban / insurance lists into the form the
 // structural check understands.
-static nomgr::MarketState market_state_from(Market* market) {
+static nomgr::MarketState market_state_from(Market* market, Vault* vault, __int64 now) {
 
     nomgr::MarketState st;
     if (!market) return st;
@@ -1138,6 +1416,8 @@ static nomgr::MarketState market_state_from(Market* market) {
 
     if (!market->barter_system) return st;
 
+    Register reg(market, vault, now);
+
     for (__int64 i = 0; i <= market->barter_system->offers_vtop; i++) {
 
         Offer* o = market->barter_system->offers[i];
@@ -1145,6 +1425,11 @@ static nomgr::MarketState market_state_from(Market* market) {
 
         nomgr::Conditions c;
         c.subject = nomgr::offer_ref(o->id);
+
+        // Before its start or after its end an offer bans itself. It cannot
+        // trigger, and neither can anything that requires it. An end of 0 is no end.
+        if (reg.now < o->valid_start || (o->valid_end != 0 && reg.now >= o->valid_end))
+            c.bans.push_back(c.subject);
 
         // An offer is made BY participants, and it inherits their standing:
         // if a participant who made it is banned or boycotted by someone in
@@ -1161,48 +1446,40 @@ static nomgr::MarketState market_state_from(Market* market) {
                      nomgr::Kind::Participant, c.requires_all);
         collect_refs(o->participants_ban, o->participants_ban_vtop,
                      nomgr::Kind::Participant, c.bans);
-        collect_refs(o->insurance_policies_required, o->insurance_policies_required_vtop,
-                     nomgr::Kind::Policy, c.requires_all);
+        collect_policies(reg, o, c);
+        // insurance_policies_accepted says what this offer would honour. It
+        // is a preference, not evidence, so it puts nothing in force.
 
         st.conditions.push_back(c);
-
-        // Policies this offer accepts count as available.
-        collect_refs(o->insurance_policies_accepted, o->insurance_policies_accepted_vtop,
-                     nomgr::Kind::Policy, st.in_force);
-        collect_refs(o->insurance_policies_applied, o->insurance_policies_applied_vtop,
-                     nomgr::Kind::Policy, st.in_force);
     }
-
-    // A policy that is required but that nobody holds is known to be absent.
-    // Left undecided, the solver would simply assume it into existence.
-    for (const nomgr::Conditions& c : st.conditions)
-        for (const nomgr::Ref& r : c.requires_all)
-            if (r.kind == nomgr::Kind::Policy &&
-                std::find(st.in_force.begin(), st.in_force.end(), r) == st.in_force.end())
-                st.not_in_force.push_back(r);
 
     return st;
 }
 
-static std::vector<nomgr::Deposit> vault_deposits(Vault* vault) {
+// Gold that can be traded. What insurers have pledged is spoken for.
+static std::vector<nomgr::Deposit> vault_deposits(Vault* vault, const Market* market) {
 
     std::vector<nomgr::Deposit> out;
     if (!vault || !vault->gold_deposits) return out;
 
+    std::set<__int64> pledged;
+    for (const Insurer_Pledge& p : market->insurer_pledges) pledged.insert(p.gold_deposit_id);
+
     for (__int64 i = 0; i <= vault->gold_deposits_vtop; i++) {
         Gold_Deposit* d = vault->gold_deposits[i];
-        if (d) out.push_back(nomgr::Deposit{d->id, d->gold_milligram_value});
+        if (d && !pledged.count(d->id)) out.push_back(nomgr::Deposit{d->id, d->gold_milligram_value});
     }
     return out;
 }
 
-Trade_Check* create_trade_check(Market* market, Vault* vault, __int64 offer_id) {
+Trade_Check* create_trade_check(Market* market, Vault* vault, __int64 offer_id, __int64 now) {
 
     Trade_Check* trade_check = new Trade_Check();
 
     trade_check->market = market;
     trade_check->vault = vault;
     trade_check->offer_id = offer_id;
+    trade_check->now = now;
 
     return trade_check;
 }
@@ -1226,8 +1503,8 @@ bool check_trade(Trade_Check* trade_check) {
 
     if (!offer) return false;
 
-    const nomgr::MarketState state = market_state_from(market);
-    const std::vector<nomgr::Deposit> held = vault_deposits(trade_check->vault);
+    const nomgr::MarketState state = market_state_from(market, trade_check->vault, trade_check->now);
+    const std::vector<nomgr::Deposit> held = vault_deposits(trade_check->vault, market);
 
     std::vector<nomgr::GoldClaim> claims;
     claims.push_back(nomgr::GoldClaim{offer->id, offer->gives_gold_milligram_value});

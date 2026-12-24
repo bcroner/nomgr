@@ -232,10 +232,12 @@ int main() {
         give[1].id = 51; give[1].gold_milligram_value = 7;
         receive[0].id = 52; receive[0].gold_milligram_value = 11;
         __int64 gn[2] = {3, 2}, rn[1] = {4}, who[1] = {a->id}, party[1] = {b->id}, other[1] = {4321};
+        // The offer applies a policy, so the policy has to be real.
+        __int64 carried[1] = {issue_insurance_policy(market, b->id, a->id, b->id, 500, 0, 0)->id};
 
         auto build = [&](__int64* ban, __int64 ban_vtop) {
             return create_offer(market, who, 0, 1, give, 1, 2, gn, 1, 2, receive, 0, 1, rn, 0, 1,
-                                10, 0, 7, 1, 12, other, 0, 1, other, 0, 1,
+                                10, 0, 7, 1, 12, other, 0, 1, carried, 0, 1,
                                 party, 0, 1, ban, ban_vtop, 1, nullptr, -1, 0, other, 0, 1);
         };
         Offer* o = build(nullptr, -1);
@@ -258,11 +260,16 @@ int main() {
 
         simp_offer_vector_append(&(market->barter_system->offers), &(market->barter_system->offers_vtop),
                                  &(market->barter_system->offers_vcap), o);
-        check("the vault covers it", check_trade(create_trade_check(market, vault, o->id)));
+        check("the vault covers it", check_trade(create_trade_check(market, vault, o->id, 50)));
+        check("an offer does not clear before it starts",
+              !check_trade(create_trade_check(market, vault, o->id, 19)) && check_trade(create_trade_check(market, vault, o->id, 20)));
+        check("an expired offer does not clear",
+              check_trade(create_trade_check(market, vault, o->id, 89)) && !check_trade(create_trade_check(market, vault, o->id, 90)));
+        check("nor by the system clock", !check_trade(create_trade_check(market, vault, o->id)));
         Offer* clash = build(party, 0);
         simp_offer_vector_append(&(market->barter_system->offers), &(market->barter_system->offers_vtop),
                                  &(market->barter_system->offers_vcap), clash);
-        check("an offer's own ban is enforced", !check_trade(create_trade_check(market, vault, clash->id)));
+        check("an offer's own ban is enforced", !check_trade(create_trade_check(market, vault, clash->id, 50)));
 
         gn[0] = -3;
         check("a negative count is refused", build(nullptr, -1) == nullptr);
@@ -289,31 +296,81 @@ int main() {
         check("someone outside the market cannot post", post(987654) == 0);
     }
 
-    // --- an offer that requires an insurance policy ------------------------
+    // --- insurance policies are checked against the register ---------------
     {
         Market* m = create_market();
-        Participant* p = create_person(m);
-        simp_participant_vector_append(&m->participants, &m->participants_vtop, &m->participants_vcap, p);
-        __int64 policy[1] = {700};
-        auto post = [&](__int64 applied_vtop, __int64 needs_vtop, __int64* needs_offer) {
-            make_offer(m, p->id, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0,
-                       0, 0, 0, 0, 0, nullptr, -1, 0, policy, applied_vtop, 1, nullptr, -1, 0, nullptr, -1, 0,
-                       needs_offer, needs_offer ? 0 : -1, 1, nullptr, -1, 0, policy, needs_vtop, 1);
+        auto person = [&]() {
+            Participant* p = create_person(m);
+            simp_participant_vector_append(&m->participants, &m->participants_vtop, &m->participants_vcap, p);
+            return p->id;
+        };
+        const __int64 ann = person(), ben = person(), cat = person(), insurer = person();
+
+        auto post = [&](__int64 who, __int64 applies, __int64 needs, __int64 accepts, __int64 needs_offer) {
+            __int64 a_[1] = {applies}, n_[1] = {needs}, c_[1] = {accepts}, o_[1] = {needs_offer};
+            make_offer(m, who, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0,
+                       0, 0, 0, 0, 0, c_, accepts < 0 ? -1 : 0, 1, a_, applies < 0 ? -1 : 0, 1,
+                       nullptr, -1, 0, nullptr, -1, 0, o_, needs_offer < 0 ? -1 : 0, 1, nullptr, -1, 0,
+                       n_, needs < 0 ? -1 : 0, 1);
             return m->barter_system->offers[m->barter_system->offers_vtop];
         };
-        auto clears = [&](Offer* o) { return check_trade(create_trade_check(m, vault, o->id)); };
+        auto clears = [&](Offer* o, __int64 now) { return check_trade(create_trade_check(m, vault, o->id, now)); };
 
-        Offer* needs = post(-1, 0, nullptr);
+        // Nobody can make a policy real by saying so.
+        Offer* needs = post(ben, -1, 7000, -1, -1);
         check("an offer keeps the policies it requires",
-              needs->insurance_policies_required_vtop == 0 && needs->insurance_policies_required[0] == 700);
-        check("a required policy nobody holds stops the trade", !clears(needs));
-        Offer* chained = post(-1, -1, &needs->id);
-        check("and stops an offer that depends on it", !clears(chained));
-        Offer* plain = post(-1, -1, nullptr);
-        check("an offer that requires no policy is unaffected",
-              plain->insurance_policies_required_vtop == -1 && clears(plain));
-        post(0, -1, nullptr);
-        check("the trade clears once someone applies that policy", clears(needs) && clears(chained));
+              needs->insurance_policies_required_vtop == 0 && needs->insurance_policies_required[0] == 7000);
+        check("a required policy nobody issued stops the trade", !clears(needs, 50));
+        Offer* chained = post(cat, -1, -1, -1, needs->id);
+        check("and stops an offer that depends on it", !clears(chained, 50));
+        Offer* liar = post(ann, 7000, -1, -1, -1);
+        check("an offer applying a made-up policy cannot trigger", !clears(liar, 50));
+        check("and does not make it real for anyone else", !clears(needs, 50));
+        post(cat, -1, -1, 7000, -1);
+        check("nor does an offer that says it accepts it", !clears(needs, 50));
+        check("an offer that involves no policy is unaffected", clears(post(ann, -1, -1, -1, -1), 50));
+
+        // Ann insures her promise to Ben from 10 until 90.
+        Insurance_Policy* real = issue_insurance_policy(m, insurer, ann, ben, 500, 10, 90);
+        Offer* carries = post(ann, real->id, -1, -1, -1);
+        Offer* wants = post(ben, -1, real->id, -1, -1);
+        Offer* after = post(cat, -1, -1, -1, wants->id);
+        check("both sides clear on a policy in force", clears(carries, 50) && clears(wants, 50) && clears(after, 50));
+        check("not before it starts", !clears(carries, 9) && !clears(wants, 9) && clears(wants, 10));
+        check("not once it ends", clears(wants, 89) && !clears(wants, 90) && !clears(carries, 90));
+        check("someone else cannot apply Ann's policy", !clears(post(cat, real->id, -1, -1, -1), 50));
+        check("a policy that protects Ben is no use to Cat", !clears(post(cat, -1, real->id, -1, -1), 50));
+
+        check("only its insurer can cancel it",
+              !cancel_insurance_policy(m, ann, real->id) && clears(wants, 50));
+        check("cancelling it stops both sides", cancel_insurance_policy(m, insurer, real->id, 40) &&
+              !clears(carries, 50) && !clears(wants, 50) && !clears(after, 50));
+        check("but it still covered the time before", insurance_policy_in_force(m, real->id, 39));
+        check("it cannot be cancelled twice", !cancel_insurance_policy(m, insurer, real->id));
+
+        // The queue asks again on dequeue, and the clock has moved on by then.
+        Insurance_Policy* open_ended = issue_insurance_policy(m, insurer, ann, ben, 500, 0, 0);
+        Trade_Check* queued = create_trade_check(m, vault, post(ben, -1, open_ended->id, -1, -1)->id);
+        check("with no time given the system clock is used", check_trade(queued));
+        open_ended->valid_end = 1000;            // 1970
+        check("a policy that expired while queued is caught", !check_trade(queued));
+
+        // An offer that has run out takes down what depends on it.
+        Offer* base = post(cat, -1, -1, -1, -1);
+        Offer* on_top = post(cat, -1, -1, -1, base->id);
+        base->valid_end = 60;
+        check("an offer that needs an expired offer cannot clear", clears(on_top, 59) && !clears(on_top, 60));
+
+        check("nobody insures themselves", !issue_insurance_policy(m, ann, ann, ben, 500, 0, 0));
+        check("strangers, empty limits and backward dates are refused",
+              !issue_insurance_policy(m, 98765, ann, ben, 500, 0, 0) &&
+              !issue_insurance_policy(m, insurer, 98765, ben, 500, 0, 0) &&
+              !issue_insurance_policy(m, insurer, ann, 98765, 500, 0, 0) &&
+              !issue_insurance_policy(m, insurer, ann, ben, 0, 0, 0) &&
+              !issue_insurance_policy(m, insurer, ann, ben, 500, 90, 90));
+        __int64 last = 0;
+        for (int i = 0; i < 100; i++) last = issue_insurance_policy(m, insurer, ann, ben, 1, 0, 0)->id;
+        check("the register grows", insurance_policy_in_force(m, last, 5) && find_insurance_policy(m, real->id) == real);
     }
 
     Trade_Check* bad = create_trade_check(market, vault, 99999);
