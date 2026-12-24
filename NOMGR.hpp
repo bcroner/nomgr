@@ -530,11 +530,14 @@ void simp_vector_append(__int64** v, __int64* vtop, __int64* vcap, __int64 data)
 void simp_queue_enqueue(Simp_Queue* queue, Simp_Queue* parm);
 Simp_Queue* simp_queue_dequeue(Simp_Queue* queue);
 Trade_Check* simp_queue_peek(Simp_Queue* queue);
+// insurance_policies_required: policies that must be in force before the offer can
+// trigger. It comes last and defaults to none, so older calls still compile.
 void make_offer(Market* market, __int64 participant_id, __int64* participants_offering, __int64 participants_offering_vtop, __int64 participants_offering_vcap, Voucher* give, __int64 give_vtop, __int64 give_vcap, __int64* give_voucher_counts, __int64 give_voucher_counts_vtop, __int64 give_voucher_counts_vcap, Voucher* receive, __int64 receive_vtop, __int64 receive_vcap, __int64* receive_voucher_counts, __int64 receive_voucher_counts_vtop, __int64 receive_voucher_counts_vcap,
 	__int64 valid_start, __int64 valid_end, __int64 subscription_interval, __int64 interval_type, __int64 intervals,
 	__int64* insurance_policies_accepted, __int64 insurance_policies_accepted_vtop, __int64 insurance_policies_accepted_vcap, __int64* insurance_policies_applied, __int64 insurance_policies_applied_vtop, __int64 insurance_policies_applied_vcap,
 	__int64* participant_require, __int64 participant_require_vtop, __int64 participant_require_vcap, __int64* participant_ban, __int64 participant_ban_vtop, __int64 participant_ban_vcap,
-	__int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap);
+	__int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap,
+	__int64* insurance_policies_required = nullptr, __int64 insurance_policies_required_vtop = -1, __int64 insurance_policies_required_vcap = 0);
 void create_require_participant(Market* market, __int64 participant_id, __int64 itm);
 void create_require_offer(Market* market, __int64 offer_id, __int64 itm);
 void create_ban_participant(Market* market, __int64 participant_id, __int64 itm);
@@ -547,7 +550,8 @@ Offer* create_offer(Market* market, __int64* participants_offering, __int64 part
 	__int64 valid_start, __int64 valid_end, __int64 subscription_interval, __int64 interval_type, __int64 intervals,
 	__int64* insurance_policies_accepted, __int64 insurance_policies_accepted_vtop, __int64 insurance_policies_accepted_vcap, __int64* insurance_policies_applied, __int64 insurance_policies_applied_vtop, __int64 insurance_policies_applied_vcap,
 	__int64* participant_require, __int64 participant_require_vtop, __int64 participant_require_vcap, __int64* participant_ban, __int64 participant_ban_vtop, __int64 participant_ban_vcap,
-	__int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap);
+	__int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap,
+	__int64* insurance_policies_required = nullptr, __int64 insurance_policies_required_vtop = -1, __int64 insurance_policies_required_vcap = 0);
 __int64 id_pool_retrieve(ID_Pool* id_pool);
 void id_pool_submit(ID_Pool* id_pool, __int64 id);
 __int64 retrieve_voucher_id(ID_Pool* id_pool);

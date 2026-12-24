@@ -289,6 +289,33 @@ int main() {
         check("someone outside the market cannot post", post(987654) == 0);
     }
 
+    // --- an offer that requires an insurance policy ------------------------
+    {
+        Market* m = create_market();
+        Participant* p = create_person(m);
+        simp_participant_vector_append(&m->participants, &m->participants_vtop, &m->participants_vcap, p);
+        __int64 policy[1] = {700};
+        auto post = [&](__int64 applied_vtop, __int64 needs_vtop, __int64* needs_offer) {
+            make_offer(m, p->id, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0, nullptr, -1, 0,
+                       0, 0, 0, 0, 0, nullptr, -1, 0, policy, applied_vtop, 1, nullptr, -1, 0, nullptr, -1, 0,
+                       needs_offer, needs_offer ? 0 : -1, 1, nullptr, -1, 0, policy, needs_vtop, 1);
+            return m->barter_system->offers[m->barter_system->offers_vtop];
+        };
+        auto clears = [&](Offer* o) { return check_trade(create_trade_check(m, vault, o->id)); };
+
+        Offer* needs = post(-1, 0, nullptr);
+        check("an offer keeps the policies it requires",
+              needs->insurance_policies_required_vtop == 0 && needs->insurance_policies_required[0] == 700);
+        check("a required policy nobody holds stops the trade", !clears(needs));
+        Offer* chained = post(-1, -1, &needs->id);
+        check("and stops an offer that depends on it", !clears(chained));
+        Offer* plain = post(-1, -1, nullptr);
+        check("an offer that requires no policy is unaffected",
+              plain->insurance_policies_required_vtop == -1 && clears(plain));
+        post(0, -1, nullptr);
+        check("the trade clears once someone applies that policy", clears(needs) && clears(chained));
+    }
+
     Trade_Check* bad = create_trade_check(market, vault, 99999);
     check("a trade check for an unknown offer is refused", !check_trade(bad));
 

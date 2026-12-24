@@ -7,6 +7,7 @@
 #include "NOMGR.hpp"
 #include "triggerable.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <set>
 #include <future>
@@ -441,7 +442,8 @@ void make_offer(Market* market, __int64 participant_id, __int64* participants_of
     __int64 valid_start, __int64 valid_end, __int64 subscription_interval, __int64 interval_type, __int64 intervals,
     __int64* insurance_policies_accepted, __int64 insurance_policies_accepted_vtop, __int64 insurance_policies_accepted_vcap, __int64* insurance_policies_applied, __int64 insurance_policies_applied_vtop, __int64 insurance_policies_applied_vcap,
     __int64* participants_require, __int64 participants_require_vtop, __int64 participants_require_vcap, __int64* participants_ban, __int64 participants_ban_vtop, __int64 participants_ban_vcap,
-    __int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap) {
+    __int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap,
+    __int64* insurance_policies_required, __int64 insurance_policies_required_vtop, __int64 insurance_policies_required_vcap) {
 
 	// Only a participant of this market can post in it.
 	bool known = false;
@@ -455,7 +457,8 @@ void make_offer(Market* market, __int64 participant_id, __int64* participants_of
         valid_start, valid_end, subscription_interval, interval_type, intervals,
         insurance_policies_accepted, insurance_policies_accepted_vtop, insurance_policies_accepted_vcap, insurance_policies_applied, insurance_policies_applied_vtop, insurance_policies_applied_vcap,
         participants_require, participants_require_vtop, participants_require_vcap, participants_ban, participants_ban_vtop, participants_ban_vcap,
-        require, require_vtop, require_vcap, bans, bans_vtop, bans_vcap);
+        require, require_vtop, require_vcap, bans, bans_vtop, bans_vcap,
+        insurance_policies_required, insurance_policies_required_vtop, insurance_policies_required_vcap);
 
 	if (!offer)
 		return;
@@ -801,7 +804,8 @@ Offer* create_offer(Market* market, __int64* participants_offering, __int64 part
     __int64 valid_start, __int64 valid_end, __int64 subscription_interval, __int64 interval_type, __int64 intervals,
     __int64* insurance_policies_accepted, __int64 insurance_policies_accepted_vtop, __int64 insurance_policies_accepted_vcap, __int64* insurance_policies_applied, __int64 insurance_policies_applied_vtop, __int64 insurance_policies_applied_vcap,
     __int64* participants_require, __int64 participants_require_vtop, __int64 participants_require_vcap, __int64* participants_ban, __int64 participants_ban_vtop, __int64 participants_ban_vcap,
-    __int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap) {
+    __int64* require, __int64 require_vtop, __int64 require_vcap, __int64* bans, __int64 bans_vtop, __int64 bans_vcap,
+    __int64* insurance_policies_required, __int64 insurance_policies_required_vtop, __int64 insurance_policies_required_vcap) {
 
     if (!give) give_vtop = -1;
     if (!receive) receive_vtop = -1;
@@ -849,7 +853,7 @@ Offer* create_offer(Market* market, __int64* participants_offering, __int64 part
     copy_ids(offer->insurance_policies_applied, offer->insurance_policies_applied_vtop, offer->insurance_policies_applied_vcap,
              insurance_policies_applied, insurance_policies_applied_vtop);
     copy_ids(offer->insurance_policies_required, offer->insurance_policies_required_vtop, offer->insurance_policies_required_vcap,
-             nullptr, -1);
+             insurance_policies_required, insurance_policies_required_vtop);
     copy_ids(offer->participants_require, offer->participants_require_vtop, offer->participants_require_vcap,
              participants_require, participants_require_vtop);
     copy_ids(offer->participants_ban, offer->participants_ban_vtop, offer->participants_ban_vcap,
@@ -1168,6 +1172,14 @@ static nomgr::MarketState market_state_from(Market* market) {
         collect_refs(o->insurance_policies_applied, o->insurance_policies_applied_vtop,
                      nomgr::Kind::Policy, st.in_force);
     }
+
+    // A policy that is required but that nobody holds is known to be absent.
+    // Left undecided, the solver would simply assume it into existence.
+    for (const nomgr::Conditions& c : st.conditions)
+        for (const nomgr::Ref& r : c.requires_all)
+            if (r.kind == nomgr::Kind::Policy &&
+                std::find(st.in_force.begin(), st.in_force.end(), r) == st.in_force.end())
+                st.not_in_force.push_back(r);
 
     return st;
 }
